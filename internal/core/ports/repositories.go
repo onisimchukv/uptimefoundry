@@ -64,3 +64,23 @@ type DiscoveryRepository interface {
 	ListRuns(ctx context.Context, envID string, limit, offset int) ([]*models.DiscoveryRun, error)
 }
 
+// UserRepository manages user authentication and access control.
+type UserRepository interface {
+	// User CRUD operations
+	Create(email, password, role string) (*models.User, error)
+	Get() ([]*models.User, error)
+	GetUserByID(id string) (*models.User, error)
+	GetUserByEmail(email string) (*models.User, error)
+	
+	// Authentication
+	Authenticate(email, password string) (*models.User, error)
+	UpdateAuthToken(userID string, token string) error
+	
+	// User management
+	UpdateUserPassword(id, newPassword string) error
+	DeleteUser(id string) error
+	
+	// Auth token management
+	GetAuthToken() (string, error)
+}
+

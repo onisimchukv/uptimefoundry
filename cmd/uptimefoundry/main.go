@@ -25,6 +25,7 @@ import (
 	cpagent "github.com/onisimchukv/uptimefoundry/internal/controlplane/agent"
 	cphttp "github.com/onisimchukv/uptimefoundry/internal/controlplane/http"
 	"github.com/onisimchukv/uptimefoundry/internal/core/models"
+	"github.com/onisimchukv/uptimefoundry/internal/core/ports"
 	"github.com/onisimchukv/uptimefoundry/internal/graph"
 	"github.com/onisimchukv/uptimefoundry/internal/graph/age"
 	"github.com/onisimchukv/uptimefoundry/internal/graph/fallback"
@@ -54,6 +55,7 @@ var (
 	discoveryRepo  *postgres.DiscoveryRepository
 	incidentRepo   *postgres.IncidentRepo
 	knowledgeRepo  *postgres.KnowledgeRepo
+	userRepo       ports.UserRepository
 	topologyService *topology.TopologyService
 	graphEngine     graph.GraphEngine
 	fallbackEngine  graph.GraphEngine
@@ -184,6 +186,7 @@ func main() {
 			discoveryRepo = postgres.NewDiscoveryRepository(db)
 			agentRepo = postgres.NewAgentRepository(db.Pool)
 			relationshipRepo = postgres.NewRelationshipRepository(db.Pool)
+			userRepo = postgres.NewUserRepository(db.Pool, logger)
 			topTraverser = traverser.New(graphEngine, logger)
 
 			// Initialize Topology Service
@@ -993,9 +996,15 @@ func main() {
 		}()
 	}
 
+	// Initialize users handler with user repository and mount it on the main mux
+	if userRepo != nil {
+		usersHandler := cphttp.NewUsersHandler(userRepo)
+		mux.Handle("/api/v1/users/", usersHandler)
+	}
+
 	server := &http.Server{
 		Addr:         cfg.Server.ListenAddress,
-		Handler:      metricsCollector.MetricsMiddleware(cphttp.AuthMiddleware(cfg.Security.AuthToken, logger, mux)),
+		Handler:      metricsCollector.MetricsMiddleware(cphttp.AuthMiddleware(cfg.Security.AuthToken, userRepo, mux)),
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 30 * time.Second,
 	}

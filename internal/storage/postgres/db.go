@@ -95,3 +95,12 @@ func (db *DB) detectExtensions(ctx context.Context) {
 func (db *DB) Ping(ctx context.Context) error {
 	return db.Pool.Ping(ctx)
 }
+
+// scanner is a wrapper around pgx.Row that implements the database/sql Scanner interface.
+type scanner struct {
+	row pgx.Row
+}
+
+func (s *scanner) Scan(dest ...any) error {
+	return s.row.Scan(dest...)
+}

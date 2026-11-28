@@ -24,19 +24,24 @@ func NewAgentRepository(db *pgxpool.Pool) *AgentRepository {
 }
 
 // jsonString marshals a slice or map to JSON string
-func jsonString(v any) sql.NullString {
+type jsonNullString struct {
+	String string `json:"string,omitempty"`
+	Valid  bool   `json:"valid,omitempty"`
+}
+
+func jsonString(v any) jsonNullString {
 	if v == nil {
-		return sql.NullString{Valid: false}
+		return jsonNullString{Valid: false}
 	}
 	data, err := json.Marshal(v)
 	if err != nil {
-		return sql.NullString{String: "{}", Valid: true}
+		return jsonNullString{String: "{}", Valid: true}
 	}
-	return sql.NullString{String: string(data), Valid: true}
+	return jsonNullString{String: string(data), Valid: true}
 }
 
 // scanAgent scans a database row into an Agent struct
-func scanAgent(row *sql.Row, agent *models.Agent) error {
+func scanAgent(row *pgxpool.Row, agent *models.Agent) error {
 	var id, hostFingerprint, environmentID, agentType, status string
 	var tier int
 	var lastSeen, startedAt, lastHeartbeatAt, createdAt, updatedAt, certExpiry time.Time
@@ -90,13 +95,13 @@ func scanAgent(row *sql.Row, agent *models.Agent) error {
 	return nil
 }
 
-// scanAgentRow scans a database row into an Agent struct (for use with sql.Rows)
-func scanAgentRow(row *sql.Row, agent *models.Agent) error {
+// scanAgentRow scans a database row into an Agent struct (for use with pgxpool.Row)
+func scanAgentRow(row *pgxpool.Row, agent *models.Agent) error {
 	return scanAgent(row, agent)
 }
 
 // scanAgentRows scans multiple rows into a slice of Agent structs
-func scanAgentRows(rows *sql.Rows) ([]*models.Agent, error) {
+func scanAgentRows(rows *pgxpool.Rows) ([]*models.Agent, error) {
 	agents := make([]*models.Agent, 0)
 	for rows.Next() {
 		var id, hostFingerprint, environmentID, agentType, status string
@@ -189,7 +194,7 @@ func (r *AgentRepository) GetAgent(ctx context.Context, agentID string) (*models
 		FROM agents
 		WHERE id = $1
 	`
-	row := r.db.QueryRowContext(ctx, query, agentID)
+	row := r.db.QueryRow(ctx, query, agentID)
 	agent := &models.Agent{}
 	if err := scanAgent(row, agent); err != nil {
 		if err == sql.ErrNoRows {
@@ -238,7 +243,7 @@ func (r *AgentRepository) ListAgents(ctx context.Context, filters *models.AgentF
 	query += " ORDER BY id LIMIT $1 OFFSET $2"
 	args = append(args, filters.Limit, filters.Offset)
 
-	rows, err := r.db.QueryContext(ctx, query, args...)
+	rows, err := r.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +256,7 @@ func (r *AgentRepository) ListAgents(ctx context.Context, filters *models.AgentF
 func (r *AgentRepository) GetAgentCount(ctx context.Context) (int64, error) {
 	query := `SELECT COUNT(*) FROM agents`
 	var count int64
-	err := r.db.QueryRowContext(ctx, query).Scan(&count)
+	err := r.db.QueryRow(ctx, query).Scan(&count)
 	return count, err
 }
 
@@ -292,7 +297,7 @@ func (r *AgentRepository) CreateAgent(ctx context.Context, agent *models.Agent) 
 		agent.EnrollmentTokenExp,
 	}
 
-	result, err := r.db.ExecContext(ctx, query, values...)
+	result, err := r.db.Exec(ctx, query, values...)
 	if err != nil {
 		return err
 	}
@@ -353,14 +358,14 @@ func (r *AgentRepository) UpdateAgent(ctx context.Context, agent *models.Agent) 
 		agent.AgentID,
 	}
 
-	_, err := r.db.ExecContext(ctx, query, values...)
+	_, err := r.db.Exec(ctx, query, values...)
 	return err
 }
 
 // DeleteAgent deletes an agent by ID
 func (r *AgentRepository) DeleteAgent(ctx context.Context, agentID string) error {
 	query := `DELETE FROM agents WHERE id = $1`
-	_, err := r.db.ExecContext(ctx, query, agentID)
+	_, err := r.db.Exec(ctx, query, agentID)
 	return err
 }
 
@@ -382,7 +387,7 @@ func (r *AgentRepository) GetAgentTopology(ctx context.Context, agentID string) 
 		FROM relationships
 		WHERE source_agent_id = $1
 	`
-	rows, err := r.db.QueryContext(ctx, neighborQuery, agentID)
+	rows, err := r.db.Query(ctx, neighborQuery, agentID)
 	if err != nil {
 		return nil, err
 	}
@@ -409,7 +414,7 @@ func (r *AgentRepository) GetAgentTopology(ctx context.Context, agentID string) 
 		FROM relationships
 		WHERE target_agent_id = $1 AND relationship_type IN ('DEPENDS_ON', 'AGGREGATES')
 	`
-	rows, err = r.db.QueryContext(ctx, dependencyQuery, agentID)
+	rows, err = r.db.Query(ctx, dependencyQuery, agentID)
 	if err != nil {
 		return nil, err
 	}
@@ -451,7 +456,7 @@ func (r *AgentRepository) ListAgentsByCluster(ctx context.Context, clusterID str
 		FROM agents
 		WHERE environment_id = $1
 	`
-	rows, err := r.db.QueryContext(ctx, query, clusterID)
+	rows, err := r.db.Query(ctx, query, clusterID)
 	if err != nil {
 		return nil, err
 	}
@@ -475,7 +480,7 @@ func (r *AgentRepository) CalculateBlastRadius(ctx context.Context, agentID stri
 		WHERE target_agent_id = $1 AND relationship_type IN ('DEPENDS_ON', 'AGGREGATES')
 	`
 	var directImpact int
-	if err := r.db.QueryRowContext(ctx, directQuery, agentID).Scan(&directImpact); err != nil {
+	if err := r.db.QueryRow(ctx, directQuery, agentID).Scan(&directImpact); err != nil {
 		return nil, err
 	}
 
@@ -488,14 +493,14 @@ func (r *AgentRepository) CalculateBlastRadius(ctx context.Context, agentID stri
 		AND r2.relationship_type IN ('DEPENDS_ON', 'AGGREGATES')
 	`
 	var transitiveImpact int
-	if err := r.db.QueryRowContext(ctx, transitiveQuery, agentID).Scan(&transitiveImpact); err != nil {
+	if err := r.db.QueryRow(ctx, transitiveQuery, agentID).Scan(&transitiveImpact); err != nil {
 		return nil, err
 	}
 
 	affectedAgents := make(map[string]*models.AffectedAgentInfo)
 
 	// Get directly affected agents
-	rows, err := r.db.QueryContext(ctx, `
+	rows, err := r.db.Query(ctx, `
 		SELECT source_agent_id, agent_type, health_status
 		FROM relationships
 		WHERE target_agent_id = $1 AND relationship_type IN ('DEPENDS_ON', 'AGGREGATES')
@@ -518,7 +523,7 @@ func (r *AgentRepository) CalculateBlastRadius(ctx context.Context, agentID stri
 	}
 
 	// Get transitively affected agents
-	rows, err = r.db.QueryContext(ctx, `
+	rows, err = r.db.Query(ctx, `
 		SELECT r.source_agent_id, r2.source_agent_id, r.agent_type, r.health_status
 		FROM relationships r
 		INNER JOIN relationships r2 ON r.source_agent_id = r2.target_agent_id

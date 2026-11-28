@@ -6,12 +6,14 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+
+	"github.com/onisimchukv/uptimefoundry/internal/core/ports"
 )
 
 // AuthMiddleware enforces token authentication when authToken is configured.
 // When authToken is empty, a warning is logged once and all requests are permitted (development mode).
-func AuthMiddleware(authToken string, logger *slog.Logger, next http.Handler) http.Handler {
-	if authToken == "" {
+func AuthMiddleware(authToken string, userRepo ports.UserRepository, logger *slog.Logger, next http.Handler) http.Handler {
+	if authToken == "" && userRepo == nil {
 		if logger != nil {
 			logger.Warn("control plane api authentication is disabled; set security.auth_token or UPTIMEFOUNDRY_AUTH_TOKEN in production")
 		}
@@ -36,11 +38,33 @@ func AuthMiddleware(authToken string, logger *slog.Logger, next http.Handler) ht
 			token = r.Header.Get("X-API-Key")
 		}
 
-		if token == "" || token != authToken {
+		if token == "" {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = w.Write([]byte(`{"error":"unauthorized: invalid or missing authentication token"}`))
 			return
+		}
+
+		// If a specific auth token is configured, use that for validation
+		if authToken != "" {
+			if token != authToken {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"unauthorized: invalid or missing authentication token"}`))
+				return
+			}
+		} else if userRepo != nil {
+			// Otherwise, validate against user repository
+			user, err := userRepo.Authenticate(token, "")
+			if err != nil {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"unauthorized: invalid or missing authentication token"}`))
+				return
+			}
+			// Store user info in context for downstream handlers
+			r.Header.Set("X-User-Email", user.Email)
+			r.Header.Set("X-User-ID", user.ID)
 		}
 
 		next.ServeHTTP(w, r)

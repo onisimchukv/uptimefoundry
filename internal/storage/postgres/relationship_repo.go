@@ -4,10 +4,12 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/onisimchukv/uptimefoundry/internal/core/models"
 )
 
@@ -22,7 +24,7 @@ func NewRelationshipRepository(db *pgxpool.Pool) *RelationshipRepository {
 }
 
 // scanRelationship scans a database row into an AgentRelationship struct
-func scanRelationship(row *sql.Row, rel *models.AgentRelationship) error {
+func scanRelationship(row *pgxpool.Row, rel *models.AgentRelationship) error {
 	var id, environmentID, sourceAgentID, targetAgentID, relType string
 	var attributes sql.NullString
 	var createdAt, updatedAt time.Time
@@ -59,7 +61,7 @@ func scanRelationship(row *sql.Row, rel *models.AgentRelationship) error {
 }
 
 // scanRelationshipRows scans multiple rows into a slice of AgentRelationship structs
-func scanRelationshipRows(rows *sql.Rows) ([]*models.AgentRelationship, error) {
+func scanRelationshipRows(rows *pgxpool.Rows) ([]*models.AgentRelationship, error) {
 	relationships := make([]*models.AgentRelationship, 0)
 	for rows.Next() {
 		rel := &models.AgentRelationship{}
@@ -102,7 +104,7 @@ func scanRelationshipRows(rows *sql.Rows) ([]*models.AgentRelationship, error) {
 // GetRelationship retrieves a relationship by ID
 func (r *RelationshipRepository) GetRelationship(ctx context.Context, id string) (*models.AgentRelationship, error) {
 	query := `SELECT id, environment_id, source_agent_id, target_agent_id, type, attributes, created_at, updated_at FROM relationships WHERE id = $1`
-	row := r.db.QueryRowContext(ctx, query, id)
+	row := r.db.QueryRow(ctx, query, id)
 	rel := &models.AgentRelationship{}
 	if err := scanRelationship(row, rel); err != nil {
 		if err == sql.ErrNoRows {
@@ -121,7 +123,7 @@ func (r *RelationshipRepository) GetRelationshipsByAgent(ctx context.Context, ag
 	} else {
 		query = `SELECT id, environment_id, source_agent_id, target_agent_id, type, attributes, created_at, updated_at FROM relationships WHERE target_agent_id = $1`
 	}
-	rows, err := r.db.QueryContext(ctx, query, agentID)
+	rows, err := r.db.Query(ctx, query, agentID)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +134,7 @@ func (r *RelationshipRepository) GetRelationshipsByAgent(ctx context.Context, ag
 // GetNeighbors retrieves all neighbors (agents connected by relationships) for a given agent
 func (r *RelationshipRepository) GetNeighbors(ctx context.Context, agentID string) (map[string]*models.NeighborInfo, error) {
 	query := `SELECT target_agent_id, agent_type, health_status, relationship_type, last_seen FROM relationships WHERE source_agent_id = $1`
-	rows, err := r.db.QueryContext(ctx, query, agentID)
+	rows, err := r.db.Query(ctx, query, agentID)
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +161,7 @@ func (r *RelationshipRepository) GetNeighbors(ctx context.Context, agentID strin
 // GetDependencies retrieves all agents that depend on the given agent
 func (r *RelationshipRepository) GetDependencies(ctx context.Context, agentID string) (map[string]*models.DependencyInfo, error) {
 	query := `SELECT source_agent_id, agent_type, health_status, relationship_type FROM relationships WHERE target_agent_id = $1 AND relationship_type IN ('DEPENDS_ON', 'AGGREGATES')`
-	rows, err := r.db.QueryContext(ctx, query, agentID)
+	rows, err := r.db.Query(ctx, query, agentID)
 	if err != nil {
 		return nil, err
 	}
@@ -216,7 +218,7 @@ func (r *RelationshipRepository) CalculateBlastRadius(ctx context.Context, agent
 		WHERE target_agent_id = $1 AND relationship_type IN ('DEPENDS_ON', 'AGGREGATES')
 	`
 	var directImpact int
-	if err := r.db.QueryRowContext(ctx, directQuery, agentID).Scan(&directImpact); err != nil {
+	if err := r.db.QueryRow(ctx, directQuery, agentID).Scan(&directImpact); err != nil {
 		return nil, err
 	}
 
@@ -229,14 +231,14 @@ func (r *RelationshipRepository) CalculateBlastRadius(ctx context.Context, agent
 		AND r2.relationship_type IN ('DEPENDS_ON', 'AGGREGATES')
 	`
 	var transitiveImpact int
-	if err := r.db.QueryRowContext(ctx, transitiveQuery, agentID).Scan(&transitiveImpact); err != nil {
+	if err := r.db.QueryRow(ctx, transitiveQuery, agentID).Scan(&transitiveImpact); err != nil {
 		return nil, err
 	}
 
 	affectedAgents := make(map[string]*models.AffectedAgentInfo)
 
 	// Get directly affected agents
-	rows, err := r.db.QueryContext(ctx, `
+	rows, err := r.db.Query(ctx, `
 		SELECT source_agent_id, agent_type, health_status
 		FROM relationships
 		WHERE target_agent_id = $1 AND relationship_type IN ('DEPENDS_ON', 'AGGREGATES')
@@ -259,7 +261,7 @@ func (r *RelationshipRepository) CalculateBlastRadius(ctx context.Context, agent
 	}
 
 	// Get transitively affected agents
-	rows, err = r.db.QueryContext(ctx, `
+	rows, err = r.db.Query(ctx, `
 		SELECT r.source_agent_id, r2.source_agent_id, r.agent_type, r.health_status
 		FROM relationships r
 		INNER JOIN relationships r2 ON r.source_agent_id = r2.target_agent_id
@@ -312,7 +314,7 @@ func (r *RelationshipRepository) CreateRelationship(ctx context.Context, rel *mo
 		rel.UpdatedAt,
 	}
 
-	result, err := r.db.ExecContext(ctx, query, values...)
+	result, err := r.db.Exec(ctx, query, values...)
 	if err != nil {
 		return err
 	}
@@ -349,14 +351,14 @@ func (r *RelationshipRepository) UpdateRelationship(ctx context.Context, rel *mo
 		rel.ID,
 	}
 
-	_, err := r.db.ExecContext(ctx, query, values...)
+	_, err := r.db.Exec(ctx, query, values...)
 	return err
 }
 
 // DeleteRelationship deletes a relationship by ID
 func (r *RelationshipRepository) DeleteRelationship(ctx context.Context, id string) error {
 	query := `DELETE FROM relationships WHERE id = $1`
-	_, err := r.db.ExecContext(ctx, query, id)
+	_, err := r.db.Exec(ctx, query, id)
 	return err
 }
 
@@ -394,7 +396,7 @@ func (r *RelationshipRepository) ListRelationships(ctx context.Context, filters 
 	query += " ORDER BY id LIMIT $1 OFFSET $2"
 	args = append(args, filters.Limit, filters.Offset)
 
-	rows, err := r.db.QueryContext(ctx, query, args...)
+	rows, err := r.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -411,7 +413,7 @@ func (r *RelationshipRepository) ListRelationshipsByType(ctx context.Context, re
 		WHERE type = $1
 		ORDER BY id
 	`
-	rows, err := r.db.QueryContext(ctx, query, relType)
+	rows, err := r.db.Query(ctx, query, relType)
 	if err != nil {
 		return nil, err
 	}
@@ -429,7 +431,7 @@ func (r *RelationshipRepository) ListRelationshipsByCluster(ctx context.Context,
 		FROM relationships
 		WHERE environment_id = $1
 	`
-	rows, err := r.db.QueryContext(ctx, query, clusterID)
+	rows, err := r.db.Query(ctx, query, clusterID)
 	if err != nil {
 		return nil, err
 	}
@@ -442,6 +444,6 @@ func (r *RelationshipRepository) ListRelationshipsByCluster(ctx context.Context,
 func (r *RelationshipRepository) GetRelationshipCount(ctx context.Context) (int64, error) {
 	query := `SELECT COUNT(*) FROM relationships`
 	var count int64
-	err := r.db.QueryRowContext(ctx, query).Scan(&count)
+	err := r.db.QueryRow(ctx, query).Scan(&count)
 	return count, err
 }
