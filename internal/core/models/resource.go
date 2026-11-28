@@ -82,7 +82,7 @@ const (
 	RelRunsOn           RelationshipType = "RUNS_ON"
 	RelContains         RelationshipType = "CONTAINS"
 	RelConnectsTo       RelationshipType = "CONNECTS_TO"
-	RelDependsOn        RelationshipType = "DEPENDS_ON"
+	RelResourceDependsOn RelationshipType = "DEPENDS_ON"
 	RelExposes          RelationshipType = "EXPOSES"
 	RelMounts           RelationshipType = "MOUNTS"
 	RelScheduledOn      RelationshipType = "SCHEDULED_ON"

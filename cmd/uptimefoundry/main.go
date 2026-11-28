@@ -39,12 +39,85 @@ import (
 	"github.com/onisimchukv/uptimefoundry/internal/telemetry"
 	"github.com/onisimchukv/uptimefoundry/internal/telemetry/providers/loki"
 	"github.com/onisimchukv/uptimefoundry/internal/telemetry/providers/victoriametrics"
+	"github.com/onisimchukv/uptimefoundry/internal/core/topology"
 )
 
 var (
 	version   = "v1.2.0-dev"
 	buildTime = time.Now().UTC().Format(time.RFC3339)
+
+	// Repositories
+	db             *postgres.DB
+	agentRepo      *postgres.AgentRepository
+	relationshipRepo *postgres.RelationshipRepository
+	resourceRepo   *postgres.ResourceRepository
+	discoveryRepo  *postgres.DiscoveryRepository
+	incidentRepo   *postgres.IncidentRepo
+	knowledgeRepo  *postgres.KnowledgeRepo
+	topologyService *topology.TopologyService
+	graphEngine     graph.GraphEngine
+	fallbackEngine  graph.GraphEngine
+	topTraverser    *traverser.TopologyTraverser
 )
+
+// Helper function to convert backend Agent/Relationship models to frontend Node/Edge format
+func convertToTopologyResponse(topology *topology.TopologyResponse) map[string]interface{} {
+	// Convert agents to nodes
+	nodes := make([]map[string]interface{}, 0, len(topology.Nodes))
+	for _, agent := range topology.Nodes {
+		// Calculate uptime from StartedAt
+		uptimeSeconds := int64(time.Since(agent.StartedAt).Seconds())
+		
+		node := map[string]interface{}{
+			"id":       agent.AgentID,
+			"type":     agent.AgentType,
+			"label":    agent.HostFingerprint,
+			"status":   agent.HealthStatus,
+			"metadata": make(map[string]interface{}),
+		}
+		// Add agent-specific fields to metadata
+		node["metadata"].(map[string]interface{})["hostname"] = agent.HostFingerprint
+		node["metadata"].(map[string]interface{})["environment_id"] = agent.EnvironmentID
+		node["metadata"].(map[string]interface{})["agent_type"] = agent.AgentType
+		node["metadata"].(map[string]interface{})["tier"] = agent.Tier
+		node["metadata"].(map[string]interface{})["health_status"] = agent.HealthStatus
+		node["metadata"].(map[string]interface{})["uptime_seconds"] = uptimeSeconds
+		if !agent.LastHeartbeatAt.IsZero() {
+			node["metadata"].(map[string]interface{})["last_heartbeat"] = agent.LastHeartbeatAt.Format(time.RFC3339)
+		}
+		nodes = append(nodes, node)
+	}
+
+	// Convert relationships to edges
+	edges := make([]map[string]interface{}, 0, len(topology.Edges))
+	for _, rel := range topology.Edges {
+		edge := map[string]interface{}{
+			"source":   rel.SourceAgentID,
+			"target":   rel.TargetAgentID,
+			"type":     rel.Type,
+			"metadata": make(map[string]interface{}),
+		}
+		// Add relationship-specific fields to metadata
+		edge["metadata"].(map[string]interface{})["description"] = rel.Attributes
+		if !rel.CreatedAt.IsZero() {
+			edge["metadata"].(map[string]interface{})["created_at"] = rel.CreatedAt.Format(time.RFC3339)
+		}
+		edges = append(edges, edge)
+	}
+
+	// Build response
+	response := map[string]interface{}{
+		"nodes":    nodes,
+		"edges":    edges,
+		"metadata": map[string]interface{}{
+			"cluster_id":   topology.Metadata.ClusterID,
+			"last_updated": topology.Metadata.LastUpdated,
+			"version":      "1.0.0",
+		},
+	}
+
+	return response
+}
 
 func main() {
 	configPath := flag.String("config", "configs/uptimefoundry.example.yaml", "Path to UptimeFoundry YAML configuration file")
@@ -79,6 +152,7 @@ func main() {
 		graphEngine     graph.GraphEngine
 		topTraverser    *traverser.TopologyTraverser
 		discoveryRunner *adapters.Runner
+		topologyService *topology.TopologyService
 	)
 
 	if cfg.Database.DSN != "" {
@@ -108,7 +182,12 @@ func main() {
 
 			resourceRepo = postgres.NewResourceRepository(db, graphEngine, logger)
 			discoveryRepo = postgres.NewDiscoveryRepository(db)
+			agentRepo = postgres.NewAgentRepository(db.Pool)
+			relationshipRepo = postgres.NewRelationshipRepository(db.Pool)
 			topTraverser = traverser.New(graphEngine, logger)
+
+			// Initialize Topology Service
+			topologyService = topology.NewTopologyService(agentRepo, relationshipRepo)
 
 			// Setup Discovery Adapters
 			var activeAdapters []adapters.DiscoveryAdapter
@@ -437,6 +516,59 @@ func main() {
 
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(report)
+	})
+
+	// Topology Graph Endpoint - Returns topology in graph/tree format
+	mux.HandleFunc("/api/v1/topology", func(w http.ResponseWriter, r *http.Request) {
+		if topologyService == nil {
+			http.Error(w, `{"error":"topology service unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != http.MethodGet {
+			http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+			return
+		}
+
+		// Parse query parameters
+		format := r.URL.Query().Get("format")
+		if format == "" {
+			format = "graph" // default to graph format
+		}
+
+		depthStr := r.URL.Query().Get("depth")
+		depth := 2 // default depth
+		if depthStr != "" {
+			fmt.Sscanf(depthStr, "%d", &depth)
+			if depth < 1 {
+				depth = 1
+			}
+			if depth > 10 {
+				depth = 10
+			}
+		}
+
+		// Get cluster ID from context or request
+		clusterID := r.URL.Query().Get("cluster-id")
+		if cid := r.Header.Get("X-Cluster-ID"); cid != "" {
+			clusterID = cid
+		}
+		if clusterID == "" {
+			clusterID = "default"
+		}
+
+		// Call topology service to get topology data
+		topology, err := topologyService.GetTopology(r.Context(), clusterID, format, depth)
+		if err != nil {
+			http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusInternalServerError)
+			return
+		}
+
+		// Convert backend models to frontend format
+		response := convertToTopologyResponse(topology)
+
+		_ = json.NewEncoder(w).Encode(response)
 	})
 
 	// Telemetry Endpoints

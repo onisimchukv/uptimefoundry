@@ -97,7 +97,10 @@ export async function getTopology(
   params: TopologyRequest
 ): Promise<ApiResponse<TopologyResponse>> {
   const response = await client.get('/topology', { params });
-  return { success: true, data: response.data as TopologyResponse, timestamp: new Date().toISOString() };
+  // The backend returns a response with nodes, edges, and metadata wrapped in an ApiResponse
+  // We need to extract the actual data from it
+  const apiResponse = response.data as ApiResponse<TopologyResponse>;
+  return { success: true, data: apiResponse.data as TopologyResponse, timestamp: apiResponse.timestamp };
 }
 
 export async function getTopologyStream(
