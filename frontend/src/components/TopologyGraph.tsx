@@ -8,11 +8,11 @@ import type { Node, Edge, NodeType, NodeStatus } from '../types';
 
 export const TopologyGraph: React.FC = () => {
   // Fetch topology data using React Query
-  const { data: topology, isLoading, error } = useQuery({
+  const { data: topologyData, isLoading, error } = useQuery({
     queryKey: ['topology'],
     queryFn: async () => {
-      const data = await api.getTopology({ format: 'graph', depth: 2 });
-      return data;
+      const topologyResponse = await api.getTopology({ format: 'graph', depth: 2 });
+      return topologyResponse;
     },
     staleTime: 3000,
     refetchInterval: 3000,
@@ -157,7 +157,7 @@ export const TopologyGraph: React.FC = () => {
     );
   }
 
-  if (!topology || !topology.data || topology.data.nodes.length === 0) {
+  if (!topologyData || topologyData.nodes.length === 0) {
     return (
       <div className="card">
         <div className="empty-state">
@@ -174,13 +174,13 @@ export const TopologyGraph: React.FC = () => {
       <ForceGraph2D
         ref={fgRef}
         graphData={{
-          nodes: topology.data.nodes.map((node: Node) => ({
+          nodes: topologyData.nodes.map((node: Node) => ({
             ...node,
             label: nodeLabel(node),
             val: getNodeSize(node),
             color: nodeColor(node),
           })),
-          links: topology.data.edges.map((edge: Edge) => ({
+          links: topologyData.edges.map((edge: Edge) => ({
             id: edge.id,
             source: edge.source,
             target: edge.target,

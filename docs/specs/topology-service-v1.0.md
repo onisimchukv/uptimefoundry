@@ -173,12 +173,90 @@ CREATE TABLE relationships (
 - `DELETE /api/v1/agents/{id}` - Delete agent
 
 ### Topology Endpoints
-- `GET /api/v1/topology/agents` - List agents with topology
-- `GET /api/v1/topology/agents/{id}` - Get agent with full topology
-- `GET /api/v1/topology/agents/{id}/relationships` - Get relationships
-- `GET /api/v1/topology/agents/{id}/blast-radius` - Calculate blast radius
-- `GET /api/v1/topology/agents/{id}/neighbors` - Get neighbors
-- `GET /api/v1/topology/agents/{id}/dependencies` - Get dependencies
+
+#### Main Topology Endpoint
+- `GET /api/v1/topology` - Get topology in graph or tree format
+
+  **Query Parameters:**
+  - `cluster-id` (string): Cluster ID to query (default: "default")
+  - `format` (string): Output format, either "graph" or "tree" (default: "graph")
+  - `depth` (integer): Maximum depth for tree format (1-10, default: 2)
+
+  **Response Format:**
+  ```json
+  {
+    "nodes": [
+      {
+        "id": "string",
+        "type": "string",
+        "label": "string",
+        "status": "string",
+        "metadata": {
+          "hostname": "string",
+          "environment_id": "string",
+          "agent_type": "string",
+          "tier": "string",
+          "health_status": "string",
+          "uptime_seconds": "number",
+          "last_heartbeat": "string"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "string",
+        "target": "string",
+        "type": "string",
+        "metadata": {
+          "description": "string",
+          "created_at": "string"
+        }
+      }
+    ],
+    "metadata": {
+      "cluster_id": "string",
+      "last_updated": "string",
+      "version": "string"
+    }
+  }
+  ```
+
+#### Subgraph Endpoint
+- `GET /api/v1/topology/subgraph` - Get subgraph rooted at a specific resource
+
+  **Query Parameters:**
+  - `resource_id` (string): Root resource ID (required)
+  - `hops` (integer): Number of hops to traverse (default: 2)
+
+  **Response Format:**
+  ```json
+  {
+    "root_id": "string",
+    "hops": "number",
+    "resources": [...],
+    "relationships": [...]
+  }
+  ```
+
+#### Blast Radius Endpoint
+- `GET /api/v1/topology/blast-radius` - Calculate blast radius for a resource
+
+  **Query Parameters:**
+  - `resource_id` (string): Root resource ID (required)
+  - `hops` (integer): Number of hops to analyze (default: 2)
+
+  **Response Format:**
+  ```json
+  {
+    "root_id": "string",
+    "hops": "number",
+    "blast_radius": {
+      "affected_agents": [...],
+      "impact_score": "number",
+      "details": [...]
+    }
+  }
+  ```
 
 ### Relationship Endpoints
 - `GET /api/v1/relationships` - List all relationships

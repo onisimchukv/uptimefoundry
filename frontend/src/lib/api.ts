@@ -95,12 +95,11 @@ client.interceptors.response.use(
 
 export async function getTopology(
   params: TopologyRequest
-): Promise<ApiResponse<TopologyResponse>> {
-  const response = await client.get('/topology', { params });
-  // The backend returns a response with nodes, edges, and metadata wrapped in an ApiResponse
-  // We need to extract the actual data from it
-  const apiResponse = response.data as ApiResponse<TopologyResponse>;
-  return { success: true, data: apiResponse.data as TopologyResponse, timestamp: apiResponse.timestamp };
+): Promise<TopologyResponse> {
+  const response = await client.get('/api/v1/topology', { params });
+  // The backend returns a raw JSON response with nodes, edges, and metadata
+  // No ApiResponse wrapper needed
+  return response.data as TopologyResponse;
 }
 
 export async function getTopologyStream(
@@ -316,7 +315,7 @@ export async function getDashboard(): Promise<ApiResponse<DashboardResponse>> {
   return {
     success: true,
     data: {
-      topology: topologyResponse.data || ({} as TopologyResponse),
+      topology: topologyResponse || ({} as TopologyResponse),
       incidents: {
         count: incidentsResponse.data?.total || 0,
         recent: incidentsResponse.data?.incidents?.slice(0, 5) || [],
