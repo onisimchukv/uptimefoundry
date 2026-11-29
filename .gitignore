@@ -6,6 +6,7 @@ dist/
 *.dll
 *.so
 *.dylib
+*.node
 
 # Test artifacts and coverage
 *.out
@@ -16,6 +17,12 @@ profile.pprof
 # eBPF compiled objects
 *.bpf.o
 internal/ebpf/bpf/*.o
+
+# Node.js build artifacts (next-swc binaries, etc.)
+frontend/node_modules/@next/swc-*/
+frontend/.next/
+frontend/.next/cache/
+frontend/out/
 
 # Credentials, keys, certificates, and secrets
 *.pem
