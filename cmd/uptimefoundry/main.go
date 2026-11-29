@@ -1004,7 +1004,7 @@ func main() {
 
 	server := &http.Server{
 		Addr:         cfg.Server.ListenAddress,
-		Handler:      metricsCollector.MetricsMiddleware(cphttp.AuthMiddleware(cfg.Security.AuthToken, userRepo, mux)),
+		Handler:      metricsCollector.MetricsMiddleware(cphttp.AuthMiddleware(cfg.Security.AuthToken, userRepo, logger, mux)),
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 30 * time.Second,
 	}

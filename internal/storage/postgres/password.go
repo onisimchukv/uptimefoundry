@@ -5,7 +5,6 @@ package postgres
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"time"
 
 	"golang.org/x/crypto/bcrypt"
 )
