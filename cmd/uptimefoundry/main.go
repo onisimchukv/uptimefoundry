@@ -41,6 +41,7 @@ import (
 	"github.com/onisimchukv/uptimefoundry/internal/telemetry/providers/loki"
 	"github.com/onisimchukv/uptimefoundry/internal/telemetry/providers/victoriametrics"
 	"github.com/onisimchukv/uptimefoundry/internal/core/topology"
+	"github.com/onisimchukv/uptimefoundry/internal/controlplane/ws"
 )
 
 var (
@@ -60,6 +61,7 @@ var (
 	graphEngine     graph.GraphEngine
 	fallbackEngine  graph.GraphEngine
 	topTraverser    *traverser.TopologyTraverser
+	wsServer        *ws.Server
 )
 
 // Helper function to convert backend Agent/Relationship models to frontend Node/Edge format
@@ -1247,6 +1249,27 @@ func main() {
 	if agentRepo != nil {
 		agentsHandler := cphttp.NewAgentsHandler(agentRepo)
 		mux.Handle("/api/v1/agents/", agentsHandler)
+	}
+
+	// Initialize WebSocket server for real-time updates
+	if cfg.WebSocket.Enabled {
+		wsServer = ws.NewServer(
+			ws.Config{
+				Enabled:   true,
+				Host:      "127.0.0.1",
+				Port:      cfg.WebSocket.Port,
+				Heartbeat: cfg.WebSocket.Heartbeat,
+			},
+			topologyService,
+			agentRepo,
+			relRepo,
+			logger,
+		)
+		go func() {
+			if err := wsServer.Start(ctx); err != nil && err != http.ErrServerClosed {
+				logger.Error("WebSocket server error", slog.Any("error", err))
+			}
+		}()
 	}
 
 	server := &http.Server{

@@ -21,6 +21,7 @@ type Config struct {
 	MCP       MCPConfig       `yaml:"mcp"`
 	AI        AIConfig        `yaml:"ai"`
 	Security  SecurityConfig  `yaml:"security"`
+	WebSocket WebSocketConfig `yaml:"websocket"`
 }
 
 type ServerConfig struct {
@@ -349,6 +350,13 @@ func Load(path string) (*Config, error) {
 	}
 
 	return cfg, nil
+}
+
+// WebSocketConfig configures the WebSocket server
+type WebSocketConfig struct {
+	Enabled   bool   `yaml:"enabled"`
+	Port      int    `yaml:"port"`
+	Heartbeat int    `yaml:"heartbeat"` // seconds
 }
 
 
