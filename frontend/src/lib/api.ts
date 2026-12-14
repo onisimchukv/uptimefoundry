@@ -116,8 +116,38 @@ export async function getTopologyStream(
 export async function getMetrics(
   params: MetricsRequest
 ): Promise<ApiResponse<MetricsResponse>> {
-  const response = await client.get('/metrics', { params });
-  return { success: true, data: response.data as MetricsResponse, timestamp: new Date().toISOString() };
+  // Backend expects POST to /api/v1/telemetry/metrics/query
+  const requestBody = {
+    query: params.metrics.join(','),
+    time: new Date(params.startTime).toISOString(),
+  };
+  
+  const response = await client.post('/api/v1/telemetry/metrics/query', requestBody, {
+    params: {
+      startTime: params.startTime,
+      endTime: params.endTime,
+      resolution: params.resolution,
+    },
+  });
+  
+  // Parse Prometheus-style response
+  const prometheusResponse = response.data as { resultType?: string; series?: { metric: Record<string, string>; values: [number, number][]; labels: Record<string, string> }[] };
+  
+  if (prometheusResponse.resultType === 'vector') {
+    const metricsResponse: MetricsResponse = {
+      series: prometheusResponse.series?.map(s => ({
+        metric: Object.entries(s.metric)
+          .filter(([k]) => k !== '__name__')
+          .reduce((acc, [key, value]) => ({ ...acc, [key]: value }), {}),
+        values: s.values,
+        labels: s.labels,
+      })) || [],
+      labels: prometheusResponse.series?.[0]?.labels || [],
+    };
+    return { success: true, data: metricsResponse, timestamp: new Date().toISOString() };
+  }
+  
+  return { success: false, error: { code: 'INVALID_RESPONSE', message: 'Invalid metrics response format', details: prometheusResponse }, timestamp: new Date().toISOString() };
 }
 
 // ============ Logs API ============
@@ -125,8 +155,44 @@ export async function getMetrics(
 export async function getLogs(
   params: LogsRequest
 ): Promise<ApiResponse<LogsResponse>> {
-  const response = await client.get('/logs', { params });
-  return { success: true, data: response.data as LogsResponse, timestamp: new Date().toISOString() };
+  // Backend expects POST to /api/v1/telemetry/logs/query
+  const requestBody = {
+    query: `{job="loki",${params.service ? `service="${params.service}"` : ''}${params.container ? `container="${params.container}"` : ''}${params.level ? `level="${params.level}"` : ''}}`,
+    limit: params.limit,
+    startTime: params.startTime,
+    endTime: params.endTime,
+  };
+  
+  const response = await client.post('/api/v1/telemetry/logs/query', requestBody);
+  
+  // Parse Loki-style response
+  const lokiResponse = response.data as { results?: { stream: string; values: [string, string][] }[] };
+  
+  const entries: LogEntry[] = [];
+  lokiResponse.results?.forEach(result => {
+    result.values.forEach(([timestamp, json]) => {
+      try {
+        const logData: LogEntry = {
+          timestamp: new Date(timestamp).toISOString(),
+          message: json,
+          level: 'info',
+          service: params.service || 'unknown',
+          container: params.container || 'unknown',
+        };
+        entries.push(logData);
+      } catch (e) {
+        // Skip malformed entries
+      }
+    });
+  });
+  
+  const logsResponse: LogsResponse = {
+    entries,
+    total: entries.length,
+    hasNextPage: entries.length >= params.limit,
+  };
+  
+  return { success: true, data: logsResponse, timestamp: new Date().toISOString() };
 }
 
 export async function followLogs(
