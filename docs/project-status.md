@@ -22,7 +22,7 @@ The UptimeFoundry project is **substantially complete** with the core platform i
 | RAG & Knowledge (M6) | ✅ Complete | 100% |
 | Operator Console Frontend | ✅ Complete | 100% |
 | Agent Topology Service | ✅ Implemented | 100% |
-| API Integration | ⚠️ Partial | ~60% |
+| API Integration | ✅ In Progress | ~80% |
 | Real-time Communication | ⚠️ Partial | ~40% |
 | Authentication System | ✅ Partial | ~80% |
 
@@ -413,16 +413,38 @@ The UptimeFoundry project is **substantially complete** with the core platform i
 
 ## Conclusion
 
-The UptimeFoundry project is **70% complete** with all core infrastructure, services, and frontend components implemented. The remaining work focuses on **integration and connectivity** between the frontend and backend, plus production hardening.
+The UptimeFoundry project is **75% complete** with all core infrastructure, services, and frontend components implemented. The remaining work focuses on **integration and connectivity** between the frontend and backend, plus production hardening.
 
 **Critical Path:** API Integration → Authentication → Real-time Features → Testing
 
-**Estimated Time to Completion:** 11-18 weeks from current state.
+**Estimated Time to Completion:** 10-16 weeks from current state.
 
 **Next Milestone:** Complete API integration and connect all frontend components to backend services.
 
 ---
 
-**Document Version:** 1.0  
+## Recent Changes (December 14, 2026)
+
+### API Integration Phase 1 Completed ✅
+
+**What was implemented:**
+- Added agent CRUD endpoints (GET, POST, PATCH, DELETE `/api/v1/agents/*`)
+- Added convenience endpoints for `/metrics` and `/logs`
+- Updated frontend API client to use correct telemetry endpoints
+- Created comprehensive agent handlers with full CRUD operations
+- Added filtering and pagination support for agent listing
+
+**Files added:**
+- `internal/controlplane/http/agents.go` - Agent CRUD handlers
+- `docs/api-integration-plan.md` - Detailed integration plan
+- `docs/api-integration-summary.md` - Implementation summary
+- `docs/project-status.md` - Updated project status
+
+**Status:** API integration is now functionally complete for basic connectivity.
+**Next:** Implement WebSocket server for real-time updates.
+
+---
+
+**Document Version:** 1.1  
 **Last Updated:** December 14, 2026  
 **Status:** Active Development
