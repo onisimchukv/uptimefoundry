@@ -273,6 +273,30 @@ func main() {
 		)
 	}
 
+	// Initialize JWT Manager for API Authentication
+	jwtManager, err := auth.NewJWTManager()
+	if err != nil {
+		logger.Error("failed to create JWT manager", slog.Any("error", err))
+		os.Exit(1)
+	}
+	logger.Info("initialized JWT manager")
+
+	// Initialize Auth Middleware
+	authMiddleware := http.NewAuthMiddleware(jwtManager, userRepo, logger)
+	logger.Info("initialized auth middleware")
+
+	// Initialize Error Handling Middleware
+	errorHandler := &ErrorHandlingMiddleware{logger: logger}
+
+	// Initialize Rate Limiter (100 requests per minute per IP)
+	rateLimiter := NewRateLimiter(100, time.Minute)
+
+	// Initialize Logging Middleware
+	loggingMiddleware := &LoggingMiddleware{logger: logger}
+
+	// Initialize Request Validation
+	requestValidator := &RequestValidation{logger: logger}
+
 	// Initialize Knowledge & Incident Repositories
 	var (
 		knowledgeRepo *postgres.KnowledgeRepo
