@@ -3,12 +3,15 @@
 package auth
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/pem"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -26,11 +29,31 @@ type JWTToken struct {
 
 // JWTClaims represents the claims in a JWT token
 type JWTClaims struct {
-	UserID string `json:"user_id"`
-	Role   string `json:"role"`
-	IssuedAt time.Time `json:"iat"`
+	UserID    string `json:"user_id"`
+	Role      string `json:"role"`
+	IssuedAt  time.Time `json:"iat"`
 	ExpiresAt time.Time `json:"exp"`
 }
+
+// User represents a user in the system
+type User struct {
+	ID              string
+	Email           string
+	PasswordHash    string
+	Role            UserRole
+	Enabled         bool
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+// UserRole represents a user role
+type UserRole string
+
+const (
+	RoleAdmin    UserRole = "admin"
+	RoleOperator UserRole = "operator"
+	RoleViewer   UserRole = "viewer"
+)
 
 // JWTManager handles JWT token generation and validation
 type JWTManager struct {
@@ -84,6 +107,16 @@ func (j *JWTManager) GenerateToken(userID, role string, expiresIn time.Duration)
 		UserID:       userID,
 		Role:         role,
 	}, nil
+}
+
+// GenerateTokenForUser creates a JWT token for a given user
+func GenerateTokenForUser(user *User) (*JWTToken, error) {
+	manager, err := NewJWTManager()
+	if err != nil {
+		return nil, err
+	}
+	
+	return manager.GenerateToken(user.ID, string(user.Role), 15*time.Minute)
 }
 
 // ValidateToken validates a JWT token and returns claims
@@ -146,6 +179,13 @@ func generateRandomToken(length int) (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("%x", bytes), nil
+}
+
+// generateRandomString generates a random string
+func generateRandomString(length int) string {
+	bytes := make([]byte, length)
+	rand.Read(bytes)
+	return hex.EncodeToString(bytes)
 }
 
 // encodeToken encodes claims to a JWT token string
@@ -261,15 +301,15 @@ func base64URLEncode(data []byte) string {
 // base64URLDecode decodes from base64 URL-safe format
 func base64URLDecode(encoded string) ([]byte, error) {
 	// Add padding if needed
- Padding := 0
+	padding := 0
 	switch len(encoded) % 4 {
 	case 2:
-		Padding = 2
+		padding = 2
 	case 3:
-		Padding = 3
+		padding = 3
 	}
-	if Padding > 0 {
-		encoded += string(make([]byte, Padding))
+	if padding > 0 {
+		encoded += string(make([]byte, padding))
 	}
 
 	return base64.RawURLEncoding.DecodeString(encoded)
@@ -277,12 +317,10 @@ func base64URLDecode(encoded string) ([]byte, error) {
 
 // marshalJSON marshals data to JSON
 func marshalJSON(data interface{}) ([]byte, error) {
-	// Use encoding/json in production
-	return []byte("{}"), nil
+	return json.Marshal(data)
 }
 
 // unmarshalJSON unmarshals JSON to data
 func unmarshalJSON(data []byte, v interface{}) error {
-	// Use encoding/json in production
-	return nil
+	return json.Unmarshal(data, v)
 }
