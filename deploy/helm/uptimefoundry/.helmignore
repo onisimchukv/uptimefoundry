@@ -1,0 +1,31 @@
+# Ignore helm related files
+*.helmignore
+Chart.lock
+!README.md
+
+# Ignore local configuration
+values.local.yaml
+*.local.yaml
+
+# Ignore test files
+*_test.go
+!*_test.golden.go
+
+# Ignore generated files
+*.generated.go
+!*.golden.go
+
+# Ignore IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Ignore coverage files
+coverage.out
+coverage.html
+
+# Ignore temporary files
+*.tmp
+*.temp

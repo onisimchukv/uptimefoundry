@@ -1,0 +1,251 @@
+# Default values for uptimefoundry
+
+# Global version override
+# version: ""
+
+# Use an existing secret instead of creating one
+# existingSecret: "my-uptimefoundry-secret"
+
+# Image settings for control plane
+controlPlane:
+  enabled: true
+  replicaCount: 1
+  terminationGracePeriodSeconds: 60
+  image:
+    repository: ghcr.io/onisimchukv/uptimefoundry/control-plane
+    pullPolicy: IfNotPresent
+    # tag defaults to .Values.version if not specified
+
+  service:
+    type: ClusterIP
+    port: 8080
+    targetPort: 8080
+
+  # Resource limits and requests
+  resources:
+    limits:
+      cpu: 2000m
+      memory: 4Gi
+    requests:
+      cpu: 500m
+      memory: 1Gi
+
+  # Liveness and readiness probes
+  livenessProbe:
+    httpGet:
+      path: /healthz
+      port: 8080
+    initialDelaySeconds: 30
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+
+  readinessProbe:
+    httpGet:
+      path: /readyz
+      port: 8080
+    initialDelaySeconds: 10
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 3
+
+  # Startup probe (optional)
+  # startupProbe:
+  #   httpGet:
+  #     path: /healthz
+  #     port: 8080
+  #   periodSeconds: 10
+  #   failureThreshold: 60
+
+  # Deployment strategy
+  strategy: {}
+
+  # Pod disruption budget
+  podDisruptionBudget:
+    enabled: false
+    minAvailable: 1
+
+  # Pod affinity/anti-affinity
+  # affinity: {}
+
+  # Spread replicas across nodes
+  # topologySpreadConstraints:
+  #   - maxSkew: 1
+  #     topologyKey: kubernetes.io/hostname
+  #     whenUnsatisfiable: DoNotSchedule
+  #     labelSelector:
+  #       matchLabels:
+  #         app.kubernetes.io/name: uptimefoundry
+
+  # Extra volume mounts
+  # extraVolumeMounts: []
+
+  # Extra volumes
+  # extraVolumes: []
+
+  # Extra sidecar containers
+  # extraContainers: []
+
+  # Extra init containers
+  # extraInitContainers: []
+
+  # Environment variables
+  env:
+    NODE_ENV: "production"
+    UPTIMEFOUNDRY_SERVER_LISTEN_ADDRESS: "0.0.0.0:8080"
+
+  # Secret environment variables
+  secrets:
+    # UPTIMEFOUNDRY_SECURITY_AUTH_TOKEN: "your-jwt-secret"
+
+  # Extra env entries
+  # extraEnv: []
+
+# PostgreSQL configuration
+postgresql:
+  enabled: true
+  image:
+    repository: ankane/pgvector
+    tag: latest
+    pullPolicy: IfNotPresent
+
+  auth:
+    username: "uptimefoundry"
+    password: "uptimefoundry"
+    database: "uptimefoundry"
+
+  service:
+    port: 5432
+
+  persistence:
+    enabled: true
+    size: 8Gi
+    storageClass: ""
+
+  resources:
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+    requests:
+      cpu: 250m
+      memory: 256Mi
+
+  # External PostgreSQL
+  external:
+    host: "postgresql"
+    port: 5432
+    database: "uptimefoundry"
+    username: "uptimefoundry"
+    password: ""
+    existingSecret: ""
+    existingSecretPasswordKey: ""
+
+# WebSocket server
+websocket:
+  enabled: true
+  replicaCount: 1
+  image:
+    repository: ghcr.io/onisimchukv/uptimefoundry/control-plane
+    pullPolicy: IfNotPresent
+  service:
+    type: ClusterIP
+    port: 8081
+    targetPort: 8081
+  resources:
+    limits:
+      cpu: 1000m
+      memory: 2Gi
+    requests:
+      cpu: 250m
+      memory: 512Mi
+
+# Ingress configuration
+ingress:
+  enabled: false
+  className: "nginx"
+  annotations: {}
+    # cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    # nginx.ingress.kubernetes.io/ssl-redirect: "true"
+
+  hosts:
+    - host: uptimefoundry.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+          service: controlPlane
+        - path: /ws
+          pathType: Prefix
+          service: websocket
+
+  tls: []
+
+# Gateway API
+gatewayApi:
+  enabled: false
+  annotations: {}
+  parentRefs: []
+  hostnames:
+    - uptimefoundry.example.com
+  paths:
+    - path: /
+      service: controlPlane
+    - path: /ws
+      service: websocket
+
+# Service Account
+serviceAccount:
+  create: true
+  annotations: {}
+  name: ""
+
+# Pod annotations
+podAnnotations: {}
+
+# Pod security context
+podSecurityContext:
+  fsGroup: 1000
+
+# Security context
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  capabilities:
+    drop:
+    - ALL
+  readOnlyRootFilesystem: false
+  allowPrivilegeEscalation: false
+
+# Node selector
+nodeSelector: {}
+
+# Tolerations
+tolerations: []
+
+# Affinity
+affinity: {}
+
+# Pod topology spread constraints
+# topologySpreadConstraints:
+#   - maxSkew: 1
+#     topologyKey: kubernetes.io/hostname
+#     whenUnsatisfiable: ScheduleAnyway
+
+# Autoscaling
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 80
+  targetMemoryUtilizationPercentage: 80
+
+# Metrics scraping
+metrics:
+  serviceMonitor:
+    enabled: false
+    labels: {}
+    path: /metrics
+    interval: 30s
+    scrapeTimeout: 10s
+
+# Extra Kubernetes manifests
+extraObjects: []

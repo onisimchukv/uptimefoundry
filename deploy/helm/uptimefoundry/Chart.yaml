@@ -1,0 +1,14 @@
+apiVersion: v2
+name: uptimefoundry
+description: UptimeFoundry helm chart for SRE and operations tooling
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+keywords:
+  - sre
+  - ops
+  - monitoring
+  - ai
+  - agents
+maintainers:
+  - name: UptimeFoundry Team

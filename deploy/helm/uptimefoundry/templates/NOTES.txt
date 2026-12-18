@@ -1,0 +1,14 @@
+Thank you for installing UptimeFoundry.
+
+Your release is named {{ .Release.Name }}.
+
+To learn more about the release, try:
+
+  $ helm status {{ .Release.Name }}
+  $ helm get all {{ .Release.Name }}
+
+Control Plane is available at:
+  http{{ if .Values.ingress.tls }}s{{ end }}://{{ .Values.ingress.hosts | first | host }}
+
+WebSocket is available at:
+  ws{{ if .Values.ingress.tls }}s{{ end }}://{{ .Values.ingress.hosts | first | host }}/ws

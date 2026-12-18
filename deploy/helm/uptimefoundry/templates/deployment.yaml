@@ -1,0 +1,101 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "uptimefoundry.fullname" . }}
+  labels:
+    {{- include "uptimefoundry.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.controlPlane.enabled }}
+  {{- $ := dict "Values" .Values.websocket }}
+  {{- with $ | tpl . }}
+  replicas: 0
+  {{- end }}
+  {{- else }}
+  replicas: {{ .Values.controlPlane.replicaCount | default 1 }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "uptimefoundry.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "uptimefoundry.labels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "uptimefoundry.serviceAccountName" . }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: {{ .Chart.Name }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          image: "{{ .Values.controlPlane.image.repository }}:{{ .Values.controlPlane.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.controlPlane.image.pullPolicy | default "IfNotPresent" }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.controlPlane.service.targetPort | default 8080 }}
+              protocol: TCP
+            - name: ws
+              containerPort: {{ .Values.websocket.service.targetPort | default 8081 }}
+              protocol: TCP
+          env:
+            - name: NODE_ENV
+              value: "production"
+            - name: UPTIMEFOUNDRY_SERVER_LISTEN_ADDRESS
+              value: "0.0.0.0:{{ .Values.controlPlane.service.targetPort | default 8080 }}"
+          {{- with .Values.controlPlane.env }}
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.controlPlane.secrets }}
+          envFrom:
+            - secretRef:
+                name: {{ .existingSecret | default "uptimefoundry-secret" }}
+          {{- end }}
+          {{- with .Values.controlPlane.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.controlPlane.resources | nindent 12 }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: {{ .Values.controlPlane.service.targetPort | default 8080 }}
+            initialDelaySeconds: {{ .Values.controlPlane.livenessProbe.initialDelaySeconds | default 30 }}
+            periodSeconds: {{ .Values.controlPlane.livenessProbe.periodSeconds | default 10 }}
+            timeoutSeconds: {{ .Values.controlPlane.livenessProbe.timeoutSeconds | default 5 }}
+            failureThreshold: {{ .Values.controlPlane.livenessProbe.failureThreshold | default 3 }}
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: {{ .Values.controlPlane.service.targetPort | default 8080 }}
+            initialDelaySeconds: {{ .Values.controlPlane.readinessProbe.initialDelaySeconds | default 10 }}
+            periodSeconds: {{ .Values.controlPlane.readinessProbe.periodSeconds | default 5 }}
+            timeoutSeconds: {{ .Values.controlPlane.readinessProbe.timeoutSeconds | default 3 }}
+            failureThreshold: {{ .Values.controlPlane.readinessProbe.failureThreshold | default 3 }}
+          {{- with .Values.controlPlane.extraVolumeMounts }}
+          volumeMounts:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.controlPlane.extraInitContainers }}
+          initContainers:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
