@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Security Policy
 
 UptimeFoundry is under active development and does not yet publish a production support commitment. Security fixes will be prioritized based on severity and affected releases.

@@ -20,7 +20,7 @@ Closes #
 - [ ] I ran `go vet ./...` and `golangci-lint run`
 - [ ] New code has unit tests or I've explained why they're not needed
 - [ ] I added / updated documentation where appropriate
-- [ ] New files include an SPDX header: `// SPDX-License-Identifier: MIT`
+- [ ] New files include an SPDX header: `// SPDX-License-Identifier: Apache-2.0`
 - [ ] I have not introduced any hardcoded secrets, tokens, or credentials
 - [ ] I read [CONTRIBUTING.md](../CONTRIBUTING.md)
 

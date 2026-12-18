@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status: Superseded
 
 This specification is retained as historical design context and is superseded by [agent-v1.3](agent-v1.3.md) for agent behavior and security boundaries. The agent-to-control-plane data path, per-process capabilities, and debugfs mount claims have been corrected from Section 17.1. Other Section 17.1 platform corrections remain open; this is not current implementation guidance.

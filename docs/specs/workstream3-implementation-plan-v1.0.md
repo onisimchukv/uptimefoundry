@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Work Stream 3: Implementation Plan
 
 **Date:** November 28, 2026  

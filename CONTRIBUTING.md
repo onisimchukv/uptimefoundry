@@ -1,6 +1,6 @@
 # Contributing to UptimeFoundry
 
-<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 
 Thank you for your interest in contributing to **UptimeFoundry** — an open-source,
 self-hosted AIOps platform for autonomous SRE operations.
@@ -81,7 +81,7 @@ make vulncheck       # govulncheck ./...
 All new `.go` files **must** include an SPDX header as the very first comment:
 
 ```go
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 ```
 
 ### Formatting

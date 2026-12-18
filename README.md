@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # UptimeFoundry
 
 **Self-hosted SRE and operations tooling in Go**
@@ -94,4 +94,4 @@ Please report vulnerabilities privately. See [SECURITY.md](SECURITY.md). Do not 
 
 ## License
 
-MIT. Source files carry the SPDX identifier `MIT` in their comment syntax (for example, `// SPDX-License-Identifier: MIT` in Go, `-- SPDX-License-Identifier: MIT` in SQL, and `# SPDX-License-Identifier: MIT` in deployment files). Markdown uses an HTML comment. Any future eBPF C program must also declare a GPL-compatible kernel program licence in its BPF `license` section, independently of its source-file SPDX header. The root [LICENSE](LICENSE) is authoritative.
+Apache 2.0. Source files carry the SPDX identifier `Apache-2.0` in their comment syntax (for example, `// SPDX-License-Identifier: Apache-2.0` in Go, `-- SPDX-License-Identifier: Apache-2.0` in SQL, and `# SPDX-License-Identifier: Apache-2.0` in deployment files). Markdown uses an HTML comment. Any future eBPF C program must also declare a GPL-compatible kernel program licence in its BPF `license` section, independently of its source-file SPDX header. The root [LICENSE](LICENSE) is authoritative.

@@ -1,6 +1,6 @@
 # Changelog
 
-<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 
 All notable changes to UptimeFoundry are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).

@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status: Superseded
 
 This specification is retained as historical design context. It was superseded by [platform-v1.2](platform-v1.2.md), with later agent-specific requirements in [agent-v1.3](agent-v1.3.md).

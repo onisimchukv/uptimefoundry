@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Status: Current agent design specification
 
 This is the current design specification for the agent. It does not imply that every specified component is implemented or released.
