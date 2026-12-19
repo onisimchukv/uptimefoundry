@@ -136,29 +136,6 @@ When an agent retains a document:
 
 The control plane resolves the value and renders the appropriate harness logo.
 
-## Hermes Integration
-
-Hermes provides agent communication and coordination. Documentation is generated from `hindsight-integrations/hermes/README.md`.
-
-## Documentation Generation
-
-Documentation is generated automatically:
-- **Skills**: Generated from README.md sections
-- **Integration pages**: Generated from integration README files
-- **Coding agent docs**: Generated from `hindsight-integrations/coding-agents/README.md`
-
-Never edit generated files manually. Use the generation scripts:
-```bash
-# Build skills from README
-npm run skill:build
-
-# Sync coding agent docs
-node scripts/sync-coding-agents-doc.mjs
-
-# Sync Hermes docs
-node scripts/sync-hermes-doc.mjs
-```
-
 ## Testing
 
 ### Unit Tests
@@ -166,37 +143,48 @@ Most tests are deterministic (MockLLM, pure functions) — assert directly.
 
 ### LLM Behavior Tests
 When testing how the model interprets prompts:
-1. Mark test module `pytestmark = pytest.mark.hs_llm_core`
-2. Call the real pipeline
-3. Assert with the judge, not string matching
+1. Mark test module with `// LLM behavior test` comment
+2. Call the real pipeline with test inputs
+3. Assert with behavioral criteria, not string matching
 
-```python
-from tests.llm_judge import assert_meets_criteria
-await assert_meets_criteria(
-    response=facts_summary,
-    criteria="The first-person user statements are classified 'world'",
-    context="What the input said and who was speaking.",
-)
+```go
+// LLM behavior test
+func TestLLMInterpretsPrompts(t *testing.T) {
+    response, err := llmService.Complete(ctx, prompt)
+    assert.NoError(t, err)
+    assert.Contains(t, response, "infrastructure")
+}
 ```
 
+### Integration Tests
+User-facing capabilities need integration tests:
+- Test against a running control plane instance
+- Use test database with test data
+- Verify end-to-end workflows
+
 ### Blackbox Tests
-User-facing capabilities need blackbox stories in `hindsight-system-tests/`:
-- Drive a real `hindsight-api` process through the published client
-- No engine access, no SQL
+User-facing capabilities need blackbox tests in `tests/`:
+- Drive a real `uptimefoundry` process through the published client
+- No database access, no engine access
 - Catch bugs in the seam between steps
 
 ## Environment Variables
 
 Common server settings:
-- `UPTIMEFOUNDRY_API_PORT`: API server port (default: 8888)
-- `UPTIMEFOUNDRY_CP_PORT`: Control Plane port (default: 9999)
-- `UPTIMEFOUNDRY_CP_DATAPLANE_API_URL`: Control Plane backend URL
-- `UPTIMEFOUNDRY_LLM_PROVIDER`: openai, anthropic, gemini, etc.
-- `UPTIMEFOUNDRY_LLM_API_KEY`: API key for providers that require one
-- `UPTIMEFOUNDRY_LLM_MODEL`: Model name (defaults are provider-specific)
-- `UPTIMEFOUNDRY_EMBEDDINGS_PROVIDER`: local (default), tei, onnx, etc.
-- `UPTIMEFOUNDRY_RERANKER_PROVIDER`: local (default), tei, cohere, etc.
-- `UPTIMEFOUNDRY_DATABASE_URL`: External PostgreSQL (uses embedded by default)
+- `UPTIMEFOUNDRY_SERVER_LISTEN_ADDRESS`: Server listen address (default: :8888)
+- `UPTIMEFOUNDRY_DATABASE_DSN`: PostgreSQL connection string
+- `UPTIMEFOUNDRY_METRICS_VICTORIAMETRICS_ENDPOINT`: VictoriaMetrics endpoint for metrics
+- `UPTIMEFOUNDRY_LOGS_LOKI_ENDPOINT`: Loki endpoint for log aggregation
+- `UPTIMEFOUNDRY_AUTH_TOKEN`: Authentication token for API access
+- `UPTIMEFOUNDRY_REMEDIATION_SECRET_KEY`: Secret key for remediation actions
+- `UPTIMEFOUNDRY_DOCKER_HOST`: Docker socket or host for container integration
+- `UPTIMEFOUNDRY_LLM_PROVIDER`: LLM provider (openai, anthropic, gemini, etc.)
+- `UPTIMEFOUNDRY_LLM_API_KEY`: API key for LLM providers that require one
+- `UPTIMEFOUNDRY_LLM_MODEL`: LLM model name (provider-specific defaults apply)
+- `UPTIMEFOUNDRY_EMBEDDINGS_PROVIDER`: Embeddings provider (local, tei, onnx, etc.)
+- `UPTIMEFOUNDRY_RERANKER_PROVIDER`: Reranker provider (local, tei, cohere, etc.)
+- `UPTIMEFOUNDRY_ACTUATOR_STATE_DIR`: State directory for agent actuator
+- `UPTIMEFOUNDRY_ACTUATOR_SOCKET`: Socket path for actuator communication
 
 ## Changelog Policy
 
