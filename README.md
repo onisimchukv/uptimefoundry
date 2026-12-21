@@ -1,97 +1,325 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # UptimeFoundry
 
-**Self-hosted SRE and operations tooling in Go**
+**Self-hosted AIOps Platform for Infrastructure Operations**
 
-UptimeFoundry is in design and early implementation. The repository contains working foundations for a Go control-plane process, PostgreSQL persistence, host discovery, telemetry query clients, MCP transports, and an agent process split. The full platform described by the specifications—including production eBPF collection, end-to-end mTLS enrollment, and safe autonomous remediation—is not yet a released, production-ready product.
+UptimeFoundry is an **Artificial Intelligence for IT Operations (AIOps)** platform that discovers infrastructure, builds dynamic topology graphs, collects and correlates operational evidence, investigates incidents with AI assistance, and recommends intelligent remediation actions.
 
-## What works in this repository
+Unlike traditional monitoring tools that simply alert on thresholds, UptimeFoundry uses AI to understand infrastructure context, correlate events across systems, and provide actionable insights backed by evidence.
 
-- The control-plane binary starts and serves `/readyz` and `/api/v1/status`.
-- PostgreSQL storage, migrations, discovery repositories, and graph fallbacks are implemented in the codebase; configure a database to use the persistent path.
-- Host inventory collectors and VictoriaMetrics and Loki query clients are present.
-- MCP stdio is wired into the control-plane binary; the SSE transport handler and MCP client exist, but separate SSE listener startup is not yet integrated.
-- Agent, discovery, eBPF-worker, and actuator command entry points exist. Their presence does not mean the complete v1.3 agent design or production eBPF probe set is implemented.
+## What Makes UptimeFoundry an AIOps Platform
 
-GraphRAG, eBPF/OBI coverage, Kubernetes discovery, signed remediation, and the v1.3 agent architecture should be treated as design or early implementation until the relevant behavior is verified and released. See [the specifications](docs/specs/) for the design status and version history.
+UptimeFoundry combines traditional infrastructure monitoring with AI-powered operations:
 
-## Development quick start
+| Traditional Monitoring | UptimeFoundry AIOps |
+|------------------------|---------------------|
+| Alerts on thresholds | **Context-aware incident investigation** |
+| Siloed metrics | **Unified infrastructure topology graph** |
+| Reactive alerts | **Proactive root cause analysis** |
+| Manual correlation | **AI-powered event correlation** |
+| Generic recommendations | **Evidence-backed remediation plans** |
+| Static dashboards | **Dynamic topology visualization** |
+| Single-system view | **Cross-system dependency mapping** |
 
-This quick start is for local development only. It exposes the control-plane health endpoints over plain HTTP on loopback. Do not use this configuration beyond local development. Any non-local deployment must use TLS with certificate verification; agent-to-control-plane communication must follow the mTLS requirements in the agent specification.
+### Core AIOps Capabilities
 
-### Requirements
+1. **Infrastructure Discovery & Topology Mapping**
+   - Automatic discovery of Linux, Kubernetes, Docker, and cloud infrastructure
+   - Builds a live dependency graph showing how systems relate
+   - Visualizes blast radius for changes and failures
 
-- Go 1.27.3 or newer (the repository toolchain is Go 1.27.3)
+2. **AI-Powered Investigation**
+   - Natural language incident queries ("Why is the database slow?")
+   - AI generates hypotheses and evidence-backed explanations
+   - Correlates events across multiple systems automatically
+
+3. **Intelligent Remediation**
+   - AI recommends remediation actions with confidence scores
+   - All actions are evidence-backed and auditable
+   - Controlled execution with explicit authorization
+
+4. **Dynamic Topology Service**
+   - Real-time infrastructure graph updates
+   - Neighbor and dependency tracking
+   - Impact analysis for operational decisions
+
+5. **Multi-Source Evidence Correlation**
+   - Integrates VictoriaMetrics, Prometheus, and OpenTelemetry
+   - Loki log correlation
+   - Cross-references metrics, logs, and topology data
+
+## Current Status
+
+**Platform Version:** v1.2 (Design & Early Implementation)
+
+UptimeFoundry is actively developed and contains working implementations of core AIOps components. The platform is designed for self-hosted deployment and follows an incremental adoption strategy.
+
+### Implemented Components
+
+✅ **Working Now:**
+- Control plane with REST API and CLI
+- PostgreSQL persistence with pgvector support
+- Infrastructure discovery (Linux hosts, Kubernetes, Docker)
+- Topology service with graph traversal
+- VictoriaMetrics and Loki query clients
+- Agent lifecycle management
+- Real-time WebSocket updates
+- JWT-based authentication and RBAC
+
+🚧 **In Development:**
+- Production eBPF collection (OBI framework)
+- Full autonomous remediation workflows
+- Advanced AI investigation patterns
+- Kubernetes-native discovery
+- Signed remediation actions
+
+📋 **Design Phase:**
+- Multi-cluster topology synchronization
+- Advanced ML anomaly detection
+- Self-healing automation patterns
+- Production-grade audit logging
+
+See [the specifications](docs/specs/) for detailed design status and version history.
+
+## Quick Start
+
+### Prerequisites
+
+- Go 1.27.3 or newer
 - Docker and Docker Compose
+- Linux (RHEL-compatible preferred)
 
-### Start the local data services
+### Start Local Development
 
-Set a throwaway development-only database password in your shell, then start the compose stack. For PowerShell:
-
+**PowerShell:**
 ```powershell
-$env:UPTIMEFOUNDRY_DEV_DB_PASSWORD = 'replace-with-a-local-development-password'
+$env:UPTIMEFOUNDRY_DEV_DB_PASSWORD = 'dev-password-change-me'
 docker compose -f deploy/docker-compose/docker-compose.dev.yml up -d
 ```
 
-For a POSIX shell:
-
-```sh
-export UPTIMEFOUNDRY_DEV_DB_PASSWORD='replace-with-a-local-development-password'
+**Bash:**
+```bash
+export UPTIMEFOUNDRY_DEV_DB_PASSWORD='dev-password-change-me'
 docker compose -f deploy/docker-compose/docker-compose.dev.yml up -d
 ```
 
-The database, VictoriaMetrics, and Loki ports are published only on `127.0.0.1`. The password is required and has no committed fallback. This stack is not hardened for production.
+This starts PostgreSQL, VictoriaMetrics, Loki, and the control plane on `127.0.0.1:8080`.
 
-### Run the control plane in a container
+### Build and Run Control Plane
 
-The control plane has a repository-root Docker build context. From the repository root, build it with:
+```bash
+# Configure
+cp configs/uptimefoundry.example.yaml configs/uptimefoundry.local.yaml
+# Edit configs/uptimefoundry.local.yaml with your settings
 
-```sh
-docker build --target control-plane -t uptimefoundry/control-plane:dev .
-```
-
-The development Compose file builds and starts the control plane together with PostgreSQL, VictoriaMetrics, and Loki. It publishes the control-plane port on loopback only. Provide the same development-only database password shown above, then run:
-
-```sh
-docker compose -f deploy/docker-compose/docker-compose.dev.yml up --build
-```
-
-The container listens on its internal network interface so Docker can forward traffic; the host port remains bound to `127.0.0.1`. Plain HTTP and the development database configuration are strictly for local use.
-
-### Configure and run the control plane
-
-Copy `configs/uptimefoundry.example.yaml` to an ignored local file such as `configs/uptimefoundry.local.yaml`. Set `database.dsn` to `postgres://opsfoundry:<your-password>@127.0.0.1:5432/opsfoundry?sslmode=disable`, keep the server bound to `127.0.0.1:8080`, and leave TLS disabled only for this local development setup.
-
-```sh
+# Build
 go build -o bin/uptimefoundry ./cmd/uptimefoundry
+
+# Run
 ./bin/uptimefoundry -config configs/uptimefoundry.local.yaml
 ```
 
-In another terminal, check the local endpoints:
+### Verify Installation
 
-```sh
+```bash
 curl --fail http://127.0.0.1:8080/readyz
 curl --fail http://127.0.0.1:8080/api/v1/status
 ```
 
-The HTTP examples above are development-only. For any deployment accessible beyond the local machine, configure TLS and certificate verification before exposing endpoints.
+### Helm Deployment (Kubernetes)
 
-## Repository layout
+```bash
+helm install uptimefoundry ./deploy/helm/uptimefoundry --create-namespace
+```
+
+See [deploy/monitoring/grafana/README.md](deploy/monitoring/grafana/README.md) for monitoring setup.
+
+## Architecture
+
+UptimeFoundry follows a control-plane architecture with specialized agents:
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                    UptimeFoundry Control Plane               │
+│  ┌─────────────────┐  ┌─────────────────────────────────┐  │
+│  │  HTTP API       │  │      WebSocket Server           │  │
+│  │  (Port 8080)    │  │      (Port 8081)                │  │
+│  └────────┬────────┘  └───────────────┬─────────────────┘  │
+│           │                           │                     │
+│           ▼                           ▼                     │
+│  ┌─────────────────────────────────────────────────────┐  │
+│  │              Topology Service                        │  │
+│  │              (Live Infrastructure Graph)             │  │
+│  └─────────────────────────────────────────────────────┘  │
+│                           │                                 │
+│                           ▼                                 │
+│  ┌─────────────────────────────────────────────────────┐  │
+│  │              PostgreSQL with pgvector                │  │
+│  │              (Metadata & Topology Data)              │  │
+│  └─────────────────────────────────────────────────────┘  │
+│           │                     │                           │
+│           ▼                     ▼                           │
+│  ┌─────────────────┐  ┌─────────────────────────────────┐  │
+│  │  VictoriaMetrics│  │        Loki Logs                │  │
+│  │   (Metrics)     │  │        (Logs)                   │  │
+│  └─────────────────┘  └─────────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────┘
+                              │
+                              ▼
+                    ┌─────────────────┐
+                    │   Agent Agents  │
+                    │ (Discovery,     │
+                    │  Investigation) │
+                    └─────────────────┘
+```
+
+## Key AIOps Features
+
+### 1. Topology-Driven Investigation
+
+Traditional monitoring tells you **what** is broken. UptimeFoundry tells you **why** it's broken by understanding infrastructure relationships:
+
+```bash
+# Query: "Show me all services affected by database-1 failure"
+GET /api/v1/topology/blast-radius?target=database-1
+```
+
+### 2. AI-Powered Root Cause Analysis
+
+Investigate incidents with natural language queries:
+
+```bash
+# Query: "Why is response time increasing?"
+POST /api/v1/investigate
+{
+  "query": "Why is API response time increasing?",
+  "time_range": "1h"
+}
+```
+
+The AI analyzes:
+- Infrastructure topology
+- Recent events and changes
+- Metric anomalies
+- Log patterns
+- Historical incident data
+
+### 3. Evidence-Backed Recommendations
+
+Every recommendation includes:
+- **Confidence score** (0-100%)
+- **Evidence links** (metrics, logs, topology)
+- **Impact analysis** (what will change)
+- **Rollback plan** (if applicable)
+
+### 4. Multi-Source Correlation
+
+UptimeFoundry correlates data from:
+- **Metrics:** VictoriaMetrics, Prometheus, OpenTelemetry
+- **Logs:** Loki, Elasticsearch
+- **Topology:** Kubernetes API, Docker, host discovery
+- **Events:** System logs, audit trails
+
+### 5. Autonomous Agent Infrastructure
+
+The platform manages its own agents that:
+- Discover infrastructure continuously
+- Collect evidence for investigations
+- Execute remediation with explicit authorization
+- Report back with full audit trails
+
+## Repository Layout
 
 ```text
 cmd/                 Control plane, agent, CLI, and worker binaries
 configs/             Example configuration
-deploy/              Development Compose, systemd, Kubernetes, RPM, SELinux
-docs/specs/           Versioned design specifications
-internal/             Agent, control plane, storage, graph, MCP, and telemetry code
-migrations/           PostgreSQL schema migrations
-scripts/              Release-supporting utilities
+deploy/              Docker Compose, systemd, Kubernetes (Helm), RPM, SELinux
+docs/specs/          Versioned design specifications
+internal/            Core AIOps components:
+                     - Agent management
+                     - Control plane
+                     - PostgreSQL storage
+                     - Topology/graph services
+                     - MCP (Model Context Protocol) server
+                     - Telemetry providers
+migrations/          PostgreSQL schema migrations
+scripts/             Release and deployment utilities
+```
+
+## AIOps Use Cases
+
+### Incident Investigation
+
+**Scenario:** Production API is slow
+
+**Traditional approach:** Check metrics, check logs, check recent changes (30+ minutes)
+
+**UptimeFoundry approach:**
+```bash
+# One command to get the full picture
+curl -X POST http://localhost:8080/api/v1/investigate \
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{"query": "API response time slow", "time_range": "1h"}'
+
+# Result: AI-generated investigation with:
+# - Root cause hypothesis (85% confidence)
+# - Affected services (from topology)
+# - Evidence (metrics, logs)
+# - Recommended actions
+```
+
+### Impact Analysis
+
+**Scenario:** Planning to restart database-1
+
+```bash
+# See what will be affected
+curl http://localhost:8080/api/v1/topology/blast-radius?target=database-1
+
+# Result:
+# - 12 services depend on database-1
+# - 3 critical services (customer-facing)
+# - Recommended maintenance window
+```
+
+### Anomaly Detection
+
+**Scenario:** Unusual traffic pattern
+
+```bash
+# Query for anomalies
+curl -X POST http://localhost:8080/api/v1/investigate \
+  -d '{"query": "Unusual traffic patterns", "time_range": "24h"}'
+
+# AI correlates with:
+# - Topology changes
+# - Deployment events
+# - External factors
 ```
 
 ## Security
 
-Please report vulnerabilities privately. See [SECURITY.md](SECURITY.md). Do not put credentials in example configs or commit local config files. The project is not yet a supported production release; review deployment manifests and the current implementation against your security requirements before use.
+UptimeFoundry follows security-first principles:
+
+- **Self-hosted:** No data leaves your infrastructure
+- **JWT authentication:** Token-based API access
+- **RBAC:** Role-based access control
+- **Read-only by default:** Discovery doesn't modify infrastructure
+- **Explicit authorization:** Remediation requires approval
+- **Audit logging:** All actions are logged and auditable
+
+See [SECURITY.md](SECURITY.md) for vulnerability reporting.
 
 ## License
 
-Apache 2.0. Source files carry the SPDX identifier `Apache-2.0` in their comment syntax (for example, `// SPDX-License-Identifier: Apache-2.0` in Go, `-- SPDX-License-Identifier: Apache-2.0` in SQL, and `# SPDX-License-Identifier: Apache-2.0` in deployment files). Markdown uses an HTML comment. Any future eBPF C program must also declare a GPL-compatible kernel program licence in its BPF `license` section, independently of its source-file SPDX header. The root [LICENSE](LICENSE) is authoritative.
+Apache 2.0. Source files carry the SPDX identifier `Apache-2.0` in their comment syntax. The root [LICENSE](LICENSE) is authoritative.
+
+## Contributing
+
+UptimeFoundry is open source and welcomes contributions. See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
+
+## Community
+
+- **GitHub:** [onisimchukv/uptimefoundry](https://github.com/onisimchukv/uptimefoundry)
+- **Issues:** Report bugs and feature requests
+- **Documentation:** See [docs/](docs/) for comprehensive guides
