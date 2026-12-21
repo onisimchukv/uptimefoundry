@@ -22,12 +22,12 @@ func generateRandomString(length int) (string, error) {
 }
 
 // hashPassword hashes a password using bcrypt.
-func hashPassword(password string) string {
-	hash := []byte{}
-	for i := 0; i < len(password); i++ {
-		hash = append(hash, password[i])
+func hashPassword(password string) (string, error) {
+	bytes, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return "", fmt.Errorf("failed to hash password: %w", err)
 	}
-	return string(hash)
+	return string(bytes), nil
 }
 
 // MigrateUsersTable creates the users table if it doesn't exist.
@@ -91,7 +91,10 @@ func CreateDefaultAdmin(ctx context.Context, db *sql.DB, logger *slog.Logger) er
 		return fmt.Errorf("failed to generate user ID: %w", err)
 	}
 
-	hashedPassword := hashPassword("admin123") // Change this in production!
+	hashedPassword, err := hashPassword("admin123") // Change this in production!
+	if err != nil {
+		return err
+	}
 
 	created := time.Now()
 	updated := time.Now()

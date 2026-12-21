@@ -5,17 +5,18 @@ package postgres
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 
 	"golang.org/x/crypto/bcrypt"
 )
 
 // hashPassword hashes a plain-text password using bcrypt.
-func hashPassword(password string) string {
+func hashPassword(password string) (string, error) {
 	bytes, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
-		panic("failed to hash password: " + err.Error())
+		return "", fmt.Errorf("failed to hash password: %w", err)
 	}
-	return string(bytes)
+	return string(bytes), nil
 }
 
 // verifyPassword compares a plain-text password with a bcrypt hash.

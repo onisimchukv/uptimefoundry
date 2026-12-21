@@ -1287,6 +1287,7 @@ func main() {
 			topologyService,
 			agentRepo,
 			relationshipRepo,
+			incidentRepo,
 			logger,
 		)
 		go func() {

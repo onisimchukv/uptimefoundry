@@ -41,6 +41,7 @@ type Server struct {
 	topologySvc  *topology.TopologyService
 	agentRepo    *postgres.AgentRepository
 	relRepo      *postgres.RelationshipRepository
+	incidentRepo *postgres.IncidentRepo
 	logger       *slog.Logger
 	upgrader     websocket.Upgrader
 
@@ -62,6 +63,7 @@ func NewServer(
 	topologySvc *topology.TopologyService,
 	agentRepo *postgres.AgentRepository,
 	relRepo *postgres.RelationshipRepository,
+	incidentRepo *postgres.IncidentRepo,
 	logger *slog.Logger,
 ) *Server {
 	return &Server{
@@ -70,6 +72,7 @@ func NewServer(
 		topologySvc:  topologySvc,
 		agentRepo:    agentRepo,
 		relRepo:      relRepo,
+		incidentRepo: incidentRepo,
 		logger:       logger,
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(r *http.Request) bool {
@@ -412,30 +415,55 @@ func (s *Server) heartbeatLoop(ctx context.Context) {
 
 // startTopologySyncer starts the topology syncer
 func (s *Server) startTopologySyncer(ctx context.Context) {
-	// This would be initialized with proper dependencies
+	ts := NewTopologySyncer(
+		s.broadcastManager,
+		s.agentRepo,
+		s.relRepo,
+		s.logger,
+	)
+	go ts.SyncTopology(ctx, "")
 	s.logger.Info("topology syncer started")
 }
 
 // startIncidentNotifier starts the incident notifier
 func (s *Server) startIncidentNotifier(ctx context.Context) {
-	// This would be initialized with proper dependencies
+	in := NewIncidentNotifier(
+		s.broadcastManager,
+		incidentRepo,
+		s.logger,
+	)
+	in.SubscribeToIncidents(func(msg []byte) {
+		s.broadcastManager.Broadcast(msg)
+	})
 	s.logger.Info("incident notifier started")
 }
 
 // startHeartbeatStreamer starts the heartbeat streamer
 func (s *Server) startHeartbeatStreamer(ctx context.Context) {
-	// This would be initialized with proper dependencies
+	ahs := NewAgentHeartbeatStreamer(
+		s.broadcastManager,
+		s.agentRepo,
+		s.relRepo,
+		s.logger,
+		5*time.Second,
+	)
+	go ahs.Start(ctx)
 	s.logger.Info("heartbeat streamer started")
 }
 
 // startReliableDelivery starts the reliable delivery processor
 func (s *Server) startReliableDelivery(ctx context.Context) {
-	// This would be initialized with proper dependencies
+	rd := NewReliableDelivery(
+		s.messageQueue,
+		s.logger,
+	)
+	go rd.Start(ctx)
 	s.logger.Info("reliable delivery started")
 }
 
 // startHealthMonitor starts the connection health monitor
 func (s *Server) startHealthMonitor(ctx context.Context) {
-	// This would be initialized with proper dependencies
+	hm := s.healthMonitor
+	go hm.Start(ctx)
 	s.logger.Info("health monitor started")
 }

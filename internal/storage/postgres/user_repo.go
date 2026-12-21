@@ -33,7 +33,10 @@ func (r *userRepository) Create(email, password, role string) (*models.User, err
 	}
 	
 	// Hash the password
-	passwordHash := hashPassword(password)
+	passwordHash, err := hashPassword(password)
+	if err != nil {
+		return nil, err
+	}
 	
 	// Set timestamps
 	created := time.Now()
@@ -173,9 +176,12 @@ func (r *userRepository) UpdateAuthToken(userID string, token string) error {
 
 // UpdateUserPassword updates the password hash for a user.
 func (r *userRepository) UpdateUserPassword(id, newPassword string) error {
-	hashedPassword := hashPassword(newPassword)
+	hashedPassword, err := hashPassword(newPassword)
+	if err != nil {
+		return err
+	}
 	query := `UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2`
-	_, err := r.db.Exec(context.Background(), query, hashedPassword, id)
+	_, err = r.db.Exec(context.Background(), query, hashedPassword, id)
 	return err
 }
 
