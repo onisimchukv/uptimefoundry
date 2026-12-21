@@ -97,7 +97,7 @@ func (h *usersHandler) createUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, err := h.userRepo.Create(req.Email, req.Password, req.Role)
+	user, err := h.userRepo.Create(r.Context(), req.Email, req.Password, req.Role)
 	if err != nil {
 		h.sendError(w, "failed to create user", http.StatusInternalServerError)
 		return
@@ -117,7 +117,7 @@ func (h *usersHandler) createUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *usersHandler) getUsers(w http.ResponseWriter, r *http.Request) {
-	users, err := h.userRepo.Get()
+	users, err := h.userRepo.Get(r.Context())
 	if err != nil {
 		h.sendError(w, "failed to get users", http.StatusInternalServerError)
 		return
@@ -150,7 +150,7 @@ func (h *usersHandler) authenticate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, err := h.userRepo.Authenticate(req.Email, req.Password)
+	user, err := h.userRepo.Authenticate(r.Context(), req.Email, req.Password)
 	if err != nil {
 		h.sendError(w, "invalid credentials", http.StatusUnauthorized)
 		return
@@ -164,7 +164,7 @@ func (h *usersHandler) authenticate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Update user with token
-	if err := h.userRepo.UpdateAuthToken(user.ID, token); err != nil {
+	if err := h.userRepo.UpdateAuthToken(r.Context(), user.ID, token); err != nil {
 		h.sendError(w, "failed to update auth token", http.StatusInternalServerError)
 		return
 	}
@@ -189,7 +189,7 @@ func (h *usersHandler) authenticate(w http.ResponseWriter, r *http.Request) {
 
 func (h *usersHandler) getAuthToken(w http.ResponseWriter, r *http.Request) {
 	// Get auth token for the current user
-	token, err := h.userRepo.GetAuthToken()
+	token, err := h.userRepo.GetAuthToken(r.Context())
 	if err != nil {
 		h.sendError(w, "failed to get auth token", http.StatusInternalServerError)
 		return

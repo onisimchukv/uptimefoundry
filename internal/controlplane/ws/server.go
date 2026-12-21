@@ -257,7 +257,7 @@ func (s *Server) handleGetTopology(connID string, msg map[string]interface{}) {
 	}
 
 	// Get current topology
-	topologyData, err := s.topologySvc.GetTopology(context.Background(), clusterID, "graph", 2)
+	topologyData, err := s.topologySvc.GetTopology(ctx, clusterID, "graph", 2)
 	if err != nil {
 		s.logger.Error("Failed to get topology", slog.Any("error", err))
 		return

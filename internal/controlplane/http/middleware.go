@@ -55,7 +55,7 @@ func AuthMiddleware(authToken string, userRepo ports.UserRepository, logger *slo
 			}
 		} else if userRepo != nil {
 			// Otherwise, validate against user repository
-			user, err := userRepo.Authenticate(token, "")
+			user, err := userRepo.Authenticate(r.Context(), token, "")
 			if err != nil {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusUnauthorized)

@@ -59,6 +59,7 @@ func main() {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	defer cancel()
 
 	if err := sup.Start(ctx); err != nil {
 		logger.Error("failed to start supervisor", slog.Any("error", err))

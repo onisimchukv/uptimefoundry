@@ -56,7 +56,7 @@ func (m *AuthMiddleware) Middleware(next http.Handler) http.Handler {
 		}
 
 		// Verify user exists
-		user, err := m.userRepo.GetUserByID(claims.UserID)
+		user, err := m.userRepo.GetUserByID(r.Context(), claims.UserID)
 		if err != nil {
 			m.logger.Warn("user not found", slog.String("user_id", claims.UserID), slog.String("path", r.URL.Path))
 			m.sendError(w, "unauthorized: user not found", http.StatusUnauthorized)

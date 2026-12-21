@@ -455,7 +455,7 @@ func (wsa *WebSocketAuth) Authenticate(headers map[string]string) (*AuthResult, 
 	}
 
 	// Verify user exists
-	user, err := wsa.authMiddleware.userRepo.GetUserByID(claims.UserID)
+	user, err := wsa.authMiddleware.userRepo.GetUserByID(r.Context(), claims.UserID)
 	if err != nil {
 		return nil, err
 	}

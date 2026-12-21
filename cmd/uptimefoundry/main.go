@@ -147,6 +147,7 @@ func main() {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	defer cancel()
 
 	// Initialize Storage and Graph Engine
 	var (
@@ -1319,6 +1320,7 @@ func main() {
 	logger.Info("shutdown signal received; commencing graceful teardown")
 
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer shutdownCancel()
 	defer shutdownCancel()
 
 	if err := server.Shutdown(shutdownCtx); err != nil {

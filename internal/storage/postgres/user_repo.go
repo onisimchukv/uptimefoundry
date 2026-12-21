@@ -25,7 +25,7 @@ func NewUserRepository(db *pgxpool.Pool, logger *slog.Logger) ports.UserReposito
 }
 
 // CreateUser creates a new user with the given email, password, and role.
-func (r *userRepository) Create(email, password, role string) (*models.User, error) {
+func (r *userRepository) Create(ctx context.Context, email, password, role string) (*models.User, error) {
 	// Generate a random user ID
 	id, err := generateRandomString(24)
 	if err != nil {
@@ -65,7 +65,7 @@ func (r *userRepository) Create(email, password, role string) (*models.User, err
 			enabled = EXCLUDED.enabled,
 			updated_at = EXCLUDED.updated_at
 	`
-	_, err = r.db.Exec(context.Background(), query,
+	_, err = r.db.Exec(ctx, query,
 		user.ID, user.Email, user.PasswordHash,
 		user.FirstName, user.LastName, user.Role,
 		user.Enabled, user.CreatedAt, user.UpdatedAt,
@@ -78,12 +78,12 @@ func (r *userRepository) Create(email, password, role string) (*models.User, err
 }
 
 // Get retrieves all users from the database.
-func (r *userRepository) Get() ([]*models.User, error) {
+func (r *userRepository) Get(ctx context.Context) ([]*models.User, error) {
 	query := `
 		SELECT id, email, password_hash, first_name, last_name, role, enabled, last_login_at, failed_logins, created_at, updated_at
 		FROM users
 	`
-	rows, err := r.db.Query(context.Background(), query)
+	rows, err := r.db.Query(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -103,12 +103,12 @@ func (r *userRepository) Get() ([]*models.User, error) {
 }
 
 // GetUserByID retrieves a user by their ID.
-func (r *userRepository) GetUserByID(id string) (*models.User, error) {
+func (r *userRepository) GetUserByID(ctx context.Context, id string) (*models.User, error) {
 	query := `
 		SELECT id, email, password_hash, first_name, last_name, role, enabled, last_login_at, failed_logins, created_at, updated_at
 		FROM users WHERE id = $1
 	`
-	row := r.db.QueryRow(context.Background(), query, id)
+	row := r.db.QueryRow(ctx, query, id)
 
 	user := &models.User{}
 	err := scanUser(row, user)
@@ -119,9 +119,9 @@ func (r *userRepository) GetUserByID(id string) (*models.User, error) {
 }
 
 // GetUserByEmail retrieves a user by their email address.
-func (r *userRepository) GetUserByEmail(email string) (*models.User, error) {
+func (r *userRepository) GetUserByEmail(ctx context.Context, email string) (*models.User, error) {
 	query := `SELECT id, email, password_hash, first_name, last_name, role, enabled, last_login_at, failed_logins, created_at, updated_at FROM users WHERE email = $1`
-	row := r.db.QueryRow(context.Background(), query, email)
+	row := r.db.QueryRow(ctx, query, email)
 
 	user := &models.User{}
 	err := scanUser(row, user)
@@ -132,12 +132,12 @@ func (r *userRepository) GetUserByEmail(email string) (*models.User, error) {
 }
 
 // Authenticate validates user credentials and returns the user if authentication succeeds.
-func (r *userRepository) Authenticate(email, password string) (*models.User, error) {
+func (r *userRepository) Authenticate(ctx context.Context, email, password string) (*models.User, error) {
 	query := `
 		SELECT id, email, password_hash, first_name, last_name, role, enabled, last_login_at, failed_logins, created_at, updated_at
 		FROM users WHERE email = $1 AND enabled = true
 	`
-	row := r.db.QueryRow(context.Background(), query, email)
+	row := r.db.QueryRow(ctx, query, email)
 
 	user := &models.User{}
 	err := scanUser(row, user)
@@ -153,7 +153,7 @@ func (r *userRepository) Authenticate(email, password string) (*models.User, err
 		user.FailedLogins++
 		user.UpdatedAt = time.Now()
 		// Update failed logins count
-		_, _ = r.db.Exec(context.Background(), `UPDATE users SET failed_logins = $1, updated_at = $2 WHERE id = $3`,
+		_, _ = r.db.Exec(ctx, `UPDATE users SET failed_logins = $1, updated_at = $2 WHERE id = $3`,
 			user.FailedLogins, user.UpdatedAt, user.ID)
 		return nil, errors.New("invalid password")
 	}
@@ -168,35 +168,35 @@ func (r *userRepository) Authenticate(email, password string) (*models.User, err
 }
 
 // UpdateAuthToken updates the global auth token for API authentication.
-func (r *userRepository) UpdateAuthToken(userID string, token string) error {
+func (r *userRepository) UpdateAuthToken(ctx context.Context, userID string, token string) error {
 	query := `UPDATE global_settings SET value = $1, updated_at = NOW() WHERE key = $2`
-	_, err := r.db.Exec(context.Background(), query, token, "auth_token")
+	_, err := r.db.Exec(ctx, query, token, "auth_token")
 	return err
 }
 
 // UpdateUserPassword updates the password hash for a user.
-func (r *userRepository) UpdateUserPassword(id, newPassword string) error {
+func (r *userRepository) UpdateUserPassword(ctx context.Context, id, newPassword string) error {
 	hashedPassword, err := hashPassword(newPassword)
 	if err != nil {
 		return err
 	}
 	query := `UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2`
-	_, err = r.db.Exec(context.Background(), query, hashedPassword, id)
+	_, err = r.db.Exec(ctx, query, hashedPassword, id)
 	return err
 }
 
 // DeleteUser removes a user from the database.
-func (r *userRepository) DeleteUser(id string) error {
+func (r *userRepository) DeleteUser(ctx context.Context, id string) error {
 	query := `DELETE FROM users WHERE id = $1`
-	_, err := r.db.Exec(context.Background(), query, id)
+	_, err := r.db.Exec(ctx, query, id)
 	return err
 }
 
 // GetAuthToken retrieves the global auth token for API authentication.
-func (r *userRepository) GetAuthToken() (string, error) {
+func (r *userRepository) GetAuthToken(ctx context.Context) (string, error) {
 	query := `SELECT auth_token FROM global_settings WHERE key = 'auth_token' LIMIT 1`
 	var token string
-	err := r.db.QueryRow(context.Background(), query).Scan(&token)
+	err := r.db.QueryRow(ctx, query).Scan(&token)
 	if err != nil {
 		return "", err
 	}

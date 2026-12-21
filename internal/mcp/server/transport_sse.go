@@ -34,6 +34,7 @@ func (s *Server) RunHTTP(ctx context.Context, addr string) error {
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 		defer cancel()
 		_ = srv.Shutdown(shutdownCtx)
 	}()

@@ -189,6 +189,7 @@ func main() {
 	// Graceful shutdown
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
+	defer cancel()
 
 	server := &http.Server{Handler: mux}
 	go func() {
@@ -201,7 +202,7 @@ func main() {
 
 	<-ctx.Done()
 	logger.Info("shutting down actuator")
-	_ = server.Shutdown(context.Background())
+	_ = server.Shutdown(ctx)
 	_ = os.Remove(socketPath)
 	fmt.Println("uptimefoundry-agent-actuator stopped")
 }
