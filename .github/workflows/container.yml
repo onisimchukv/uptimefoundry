@@ -36,14 +36,17 @@ jobs:
         id: version
         shell: bash
         run: |
-          # Check if we're on a tag (refs/tags/*) vs a branch (refs/heads/*)
+          echo "GITHUB_REF: $GITHUB_REF"
+          echo "GITHUB_SHA: $GITHUB_SHA"
+          # Always output a version - use tag name if on tag, otherwise use 'dev'
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            # Extract version from tag (e.g., refs/tags/v1.2.0 -> v1.2.0)
             echo "version=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+            echo "On tag: extracting version"
           else
-            # Branch build - use 'dev' or branch name
-            echo "version=dev" >> $GITHUB_OUTPUT
+            echo "version=dev-${GITHUB_SHA:0:7}" >> $GITHUB_OUTPUT
+            echo "On branch: using dev version"
           fi
+          echo "Version set to: $(cat $GITHUB_OUTPUT | grep version | cut -d= -f2)"
 
       - name: Build and publish control-plane image
         id: build
@@ -95,6 +98,22 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set version
+        id: version
+        shell: bash
+        run: |
+          echo "GITHUB_REF: $GITHUB_REF"
+          echo "GITHUB_SHA: $GITHUB_SHA"
+          # Always output a version - use tag name if on tag, otherwise use 'dev'
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "version=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+            echo "On tag: extracting version"
+          else
+            echo "version=dev-${GITHUB_SHA:0:7}" >> $GITHUB_OUTPUT
+            echo "On branch: using dev version"
+          fi
+          echo "Version set to: $(cat $GITHUB_OUTPUT | grep version | cut -d= -f2)"
 
       - name: Build and publish agent image
         id: build-agent
