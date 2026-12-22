@@ -59,6 +59,7 @@ jobs:
             ghcr.io/onisimchukv/uptimefoundry-control-plane:latest
             ghcr.io/onisimchukv/uptimefoundry-control-plane:sha-${{ github.sha }}
             ghcr.io/onisimchukv/uptimefoundry-control-plane:${{ github.ref_name }}
+            ghcr.io/onisimchukv/uptimefoundry-control-plane:${{ steps.version.outputs.version }}
           load: true
           sbom: true
           provenance: mode=max
@@ -109,6 +110,7 @@ jobs:
             ghcr.io/onisimchukv/uptimefoundry-agent:latest
             ghcr.io/onisimchukv/uptimefoundry-agent:sha-${{ github.sha }}
             ghcr.io/onisimchukv/uptimefoundry-agent:${{ github.ref_name }}
+            ghcr.io/onisimchukv/uptimefoundry-agent:${{ steps.version.outputs.version }}
           load: true
           sbom: true
           provenance: mode=max

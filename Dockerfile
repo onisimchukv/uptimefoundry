@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
-# Build arguments for versioning
+# Build arguments for versioning - must be at the top before any FROM
 ARG VERSION=1.2.0-dev
 ARG BUILD_DATE
 ARG VCS_REF
@@ -11,6 +11,11 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
+
+# Export build args as environment variables for the build step
+ARG VERSION
+ARG BUILD_DATE
+ARG VCS_REF
 
 RUN mkdir -p /out \
     && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -X github.com/onisimchukv/uptimefoundry/cmd/uptimefoundry.version=${VERSION} -X github.com/onisimchukv/uptimefoundry/cmd/uptimefoundry.buildTime=${BUILD_DATE} -X github.com/onisimchukv/uptimefoundry/cmd/uptimefoundry.vcsRef=${VCS_REF}" \
