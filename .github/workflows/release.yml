@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: Apache-2.0
 # Build release binaries, generate a CycloneDX SBOM, sign each payload with keyless cosign,
 # and attach the files to the GitHub release.
 name: Release

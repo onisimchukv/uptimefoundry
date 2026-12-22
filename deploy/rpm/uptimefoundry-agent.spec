@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: Apache-2.0
 
 Name:           uptimefoundry-agent
 Version:        1.3.0

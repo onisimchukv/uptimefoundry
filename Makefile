@@ -1,7 +1,7 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: Apache-2.0
 
 # UptimeFoundry Makefile
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 UptimeFoundry Contributors
 
 .PHONY: build test lint vulncheck sbom clean docker-up docker-down

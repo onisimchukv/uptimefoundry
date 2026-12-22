@@ -12,7 +12,7 @@ controlPlane:
   replicaCount: 1
   terminationGracePeriodSeconds: 60
   image:
-    repository: ghcr.io/onisimchukv/uptimefoundry/control-plane
+    repository: ghcr.io/onisimchukv/uptimefoundry-control-plane
     pullPolicy: IfNotPresent
     # tag defaults to .Values.version if not specified
 
@@ -145,7 +145,7 @@ websocket:
   enabled: true
   replicaCount: 1
   image:
-    repository: ghcr.io/onisimchukv/uptimefoundry/control-plane
+    repository: ghcr.io/onisimchukv/uptimefoundry-agent
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP

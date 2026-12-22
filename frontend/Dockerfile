@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: Apache-2.0
 
 # Stage 1: Build the Next.js application
 FROM node:20-alpine AS builder

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: Apache-2.0
 
 # Makefile for UptimeFoundry Agent SELinux Policy Module
 MODULE = uptimefoundry_agent

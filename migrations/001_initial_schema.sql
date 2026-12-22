@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: MIT
+-- SPDX-License-Identifier: Apache-2.0
 
 -- UptimeFoundry Schema Migration 001: Initial Relational, Property Graph, and Vector Schema
 

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: Apache-2.0
 
 # Executables
 /usr/bin/uptimefoundry-agent                 -- gen_context(system_u:object_r:uptimefoundry_agent_exec_t,s0)
