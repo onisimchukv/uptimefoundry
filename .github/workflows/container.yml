@@ -32,13 +32,14 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract version from tag
-        id: extract-version
+      - name: Set version
+        id: version
+        shell: bash
         run: |
-          if [[ "${{ github.ref }}" == "refs/tags/v"* ]]; then
+          if [ "${{ github.ref }}" = "refs/tags/v*" ]; then
             echo "version=${{ github.ref_name }}" >> $GITHUB_OUTPUT
           else
-            echo "version=latest" >> $GITHUB_OUTPUT
+            echo "version=dev" >> $GITHUB_OUTPUT
           fi
 
       - name: Build and publish control-plane image
@@ -51,14 +52,14 @@ jobs:
           platforms: linux/amd64
           push: true
           build-args: |
-            VERSION=${{ steps.extract-version.outputs.version }}
+            VERSION=${{ steps.version.outputs.version }}
             BUILD_DATE
             VCS_REF=${{ github.sha }}
           tags: |
             ghcr.io/onisimchukv/uptimefoundry-control-plane:latest
             ghcr.io/onisimchukv/uptimefoundry-control-plane:sha-${{ github.sha }}
             ghcr.io/onisimchukv/uptimefoundry-control-plane:${{ github.ref_name }}
-            ghcr.io/onisimchukv/uptimefoundry-control-plane:${{ steps.extract-version.outputs.version }}
+          load: true
           sbom: true
           provenance: mode=max
 
@@ -91,15 +92,6 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract version from tag
-        id: extract-version
-        run: |
-          if [[ "${{ github.ref }}" == "refs/tags/v"* ]]; then
-            echo "version=${{ github.ref_name }}" >> $GITHUB_OUTPUT
-          else
-            echo "version=latest" >> $GITHUB_OUTPUT
-          fi
-
       - name: Build and publish agent image
         id: build-agent
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -110,14 +102,14 @@ jobs:
           platforms: linux/amd64
           push: true
           build-args: |
-            VERSION=${{ steps.extract-version.outputs.version }}
+            VERSION=${{ steps.version.outputs.version }}
             BUILD_DATE
             VCS_REF=${{ github.sha }}
           tags: |
             ghcr.io/onisimchukv/uptimefoundry-agent:latest
             ghcr.io/onisimchukv/uptimefoundry-agent:sha-${{ github.sha }}
             ghcr.io/onisimchukv/uptimefoundry-agent:${{ github.ref_name }}
-            ghcr.io/onisimchukv/uptimefoundry-agent:${{ steps.extract-version.outputs.version }}
+          load: true
           sbom: true
           provenance: mode=max
 
