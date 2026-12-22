@@ -50,6 +50,10 @@ jobs:
           target: control-plane
           platforms: linux/amd64
           push: true
+          build-args: |
+            VERSION=${{ steps.extract-version.outputs.version }}
+            BUILD_DATE
+            VCS_REF=${{ github.sha }}
           tags: |
             ghcr.io/onisimchukv/uptimefoundry-control-plane:latest
             ghcr.io/onisimchukv/uptimefoundry-control-plane:sha-${{ github.sha }}
@@ -105,6 +109,10 @@ jobs:
           target: agent
           platforms: linux/amd64
           push: true
+          build-args: |
+            VERSION=${{ steps.extract-version.outputs.version }}
+            BUILD_DATE
+            VCS_REF=${{ github.sha }}
           tags: |
             ghcr.io/onisimchukv/uptimefoundry-agent:latest
             ghcr.io/onisimchukv/uptimefoundry-agent:sha-${{ github.sha }}
