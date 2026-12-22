@@ -36,17 +36,24 @@ jobs:
         id: version
         shell: bash
         run: |
-          echo "GITHUB_REF: $GITHUB_REF"
-          echo "GITHUB_SHA: $GITHUB_SHA"
-          # Always output a version - use tag name if on tag, otherwise use 'dev'
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            echo "version=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
-            echo "On tag: extracting version"
+          echo "GITHUB_REF: '${GITHUB_REF:-NOT_SET}'"
+          echo "GITHUB_SHA: '${GITHUB_SHA:-NOT_SET}'"
+          # Determine version based on context
+          if [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then
+            # On a tag - extract version from tag
+            version="${GITHUB_REF#refs/tags/}"
+          elif [[ "${GITHUB_REF:-}" == refs/heads/* ]]; then
+            # On a branch - use branch name or 'dev'
+            version="${GITHUB_REF#refs/heads/}"
+            if [[ "$version" == "main" || "$version" == "master" ]]; then
+              version="dev"
+            fi
           else
-            echo "version=dev-${GITHUB_SHA:0:7}" >> $GITHUB_OUTPUT
-            echo "On branch: using dev version"
+            # workflow_dispatch or unknown - use 'dev'
+            version="dev"
           fi
-          echo "Version set to: $(cat $GITHUB_OUTPUT | grep version | cut -d= -f2)"
+          echo "version=$version" >> $GITHUB_OUTPUT
+          echo "Version set to: $version"
 
       - name: Build and publish control-plane image
         id: build
@@ -103,17 +110,24 @@ jobs:
         id: version
         shell: bash
         run: |
-          echo "GITHUB_REF: $GITHUB_REF"
-          echo "GITHUB_SHA: $GITHUB_SHA"
-          # Always output a version - use tag name if on tag, otherwise use 'dev'
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            echo "version=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
-            echo "On tag: extracting version"
+          echo "GITHUB_REF: '${GITHUB_REF:-NOT_SET}'"
+          echo "GITHUB_SHA: '${GITHUB_SHA:-NOT_SET}'"
+          # Determine version based on context
+          if [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then
+            # On a tag - extract version from tag
+            version="${GITHUB_REF#refs/tags/}"
+          elif [[ "${GITHUB_REF:-}" == refs/heads/* ]]; then
+            # On a branch - use branch name or 'dev'
+            version="${GITHUB_REF#refs/heads/}"
+            if [[ "$version" == "main" || "$version" == "master" ]]; then
+              version="dev"
+            fi
           else
-            echo "version=dev-${GITHUB_SHA:0:7}" >> $GITHUB_OUTPUT
-            echo "On branch: using dev version"
+            # workflow_dispatch or unknown - use 'dev'
+            version="dev"
           fi
-          echo "Version set to: $(cat $GITHUB_OUTPUT | grep version | cut -d= -f2)"
+          echo "version=$version" >> $GITHUB_OUTPUT
+          echo "Version set to: $version"
 
       - name: Build and publish agent image
         id: build-agent
