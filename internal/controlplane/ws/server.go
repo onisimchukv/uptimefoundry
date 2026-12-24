@@ -76,7 +76,9 @@ func NewServer(
 		logger:       logger,
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(r *http.Request) bool {
-				return true // In production, validate origin
+				// Allow connections from same origin
+				origin := r.Header.Get("Origin")
+				return origin == "https://localhost:8080" || origin == "http://localhost:8080" || origin == ""
 			},
 		},
 		// Initialize real-time components
@@ -257,6 +259,7 @@ func (s *Server) handleGetTopology(connID string, msg map[string]interface{}) {
 	}
 
 	// Get current topology
+	ctx := context.Background()
 	topologyData, err := s.topologySvc.GetTopology(ctx, clusterID, "graph", 2)
 	if err != nil {
 		s.logger.Error("Failed to get topology", slog.Any("error", err))
