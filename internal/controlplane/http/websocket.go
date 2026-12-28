@@ -3,7 +3,6 @@
 package http
 
 import (
-	"context"
 	"log/slog"
 	"net/http"
 
@@ -26,5 +25,5 @@ func NewWebSocketHandler(server *ws.Server, logger *slog.Logger) *WebSocketHandl
 
 // HandleWS handles WebSocket connections
 func (h *WebSocketHandler) HandleWS(w http.ResponseWriter, r *http.Request) {
-	h.server.handleWS(w, r)
+	h.server.HandleWS(w, r)
 }

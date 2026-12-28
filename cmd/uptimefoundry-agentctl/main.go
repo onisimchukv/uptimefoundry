@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"text/tabwriter"
 	"time"
 )
@@ -151,8 +152,8 @@ func handleDiagnostics(client *http.Client) {
 		os.Exit(1)
 	}
 
-	filename := resp.Header.Get("X-Bundle-Filename")
-	if filename == "" {
+	filename := filepath.Base(resp.Header.Get("X-Bundle-Filename"))
+	if filename == "" || filename == "." || filename == string(filepath.Separator) {
 		filename = fmt.Sprintf("diagnostics-%d.tar.gz", time.Now().Unix())
 	}
 

@@ -4,14 +4,16 @@ package ws
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/onisimchukv/uptimefoundry/internal/core/models"
 	"github.com/onisimchukv/uptimefoundry/internal/core/topology"
 	"github.com/onisimchukv/uptimefoundry/internal/storage/postgres"
 )
@@ -26,17 +28,32 @@ type Config struct {
 
 // Connection represents a WebSocket connection
 type Connection struct {
-	ID           string
-	ConnectedAt  time.Time
-	LastActivity time.Time
-	Subscriptions map[string]chan []byte
-	mu           sync.RWMutex
+	ID            string
+	ConnectedAt   time.Time
+	LastActivity  time.Time
+	Subscriptions map[string]struct{}
+	send          chan []byte
+	done          chan struct{}
+	closeOnce     sync.Once
+	mu            sync.RWMutex
+}
+
+func (c *Connection) touch() {
+	c.mu.Lock()
+	c.LastActivity = time.Now()
+	c.mu.Unlock()
+}
+
+func (c *Connection) close() {
+	c.closeOnce.Do(func() {
+		close(c.done)
+	})
 }
 
 // Server handles WebSocket connections and real-time updates
 type Server struct {
-	config       Config
-	connections  map[string]*Connection
+	config        Config
+	connections   map[string]*Connection
 	connectionsMu sync.RWMutex
 	topologySvc  *topology.TopologyService
 	agentRepo    *postgres.AgentRepository
@@ -44,17 +61,19 @@ type Server struct {
 	incidentRepo *postgres.IncidentRepo
 	logger       *slog.Logger
 	upgrader     websocket.Upgrader
+	httpServer   *http.Server
+	serverMu     sync.Mutex
 
 	// Real-time components
-	broadcastManager *ws.BroadcastManager
-	topologySyncer   *ws.TopologySyncer
-	incidentNotifier *ws.IncidentNotifier
-	heartbeatStreamer *ws.AgentHeartbeatStreamer
-	reconnectionMgr  *ws.ReconnectionManager
-	messageQueue     *ws.MessageQueue
-	reliableDelivery *ws.ReliableDelivery
-	healthMonitor    *ws.ConnectionHealthMonitor
-	auth             *ws.WebSocketAuth
+	broadcastManager  *BroadcastManager
+	topologySyncer    *TopologySyncer
+	incidentNotifier  *IncidentNotifier
+	heartbeatStreamer *AgentHeartbeatStreamer
+	reconnectionMgr   *ReconnectionManager
+	messageQueue      *MessageQueue
+	reliableDelivery  *ReliableDelivery
+	healthMonitor     *ConnectionHealthMonitor
+	auth              *WebSocketAuth
 }
 
 // NewServer creates a new WebSocket server
@@ -66,7 +85,13 @@ func NewServer(
 	incidentRepo *postgres.IncidentRepo,
 	logger *slog.Logger,
 ) *Server {
-	return &Server{
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if config.Heartbeat <= 0 {
+		config.Heartbeat = 30
+	}
+	s := &Server{
 		config:       config,
 		connections:  make(map[string]*Connection),
 		topologySvc:  topologySvc,
@@ -81,12 +106,17 @@ func NewServer(
 				return origin == "https://localhost:8080" || origin == "http://localhost:8080" || origin == ""
 			},
 		},
-		// Initialize real-time components
-		broadcastManager: ws.NewBroadcastManager(nil, logger),
-		messageQueue:     ws.NewMessageQueue(1000),
-		reconnectionMgr:  ws.NewReconnectionManager(logger),
-		healthMonitor:    ws.NewConnectionHealthMonitor(30*time.Second, logger),
+		messageQueue:    NewMessageQueue(1000),
+		reconnectionMgr: NewReconnectionManager(logger),
+		healthMonitor:   NewConnectionHealthMonitor(30*time.Second, logger),
 	}
+	s.broadcastManager = NewBroadcastManager(s, logger)
+	return s
+}
+
+// SetAuth configures JWT authentication for WebSocket upgrades.
+func (s *Server) SetAuth(auth *WebSocketAuth) {
+	s.auth = auth
 }
 
 // Start starts the WebSocket server
@@ -96,19 +126,22 @@ func (s *Server) Start(ctx context.Context) error {
 		return nil
 	}
 
-	addr := s.config.Host + ":" + s.config.Port
+	addr := fmt.Sprintf("%s:%d", s.config.Host, s.config.Port)
 
 	s.logger.Info("starting WebSocket server", slog.String("addr", addr))
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/ws", s.handleWS)
+	mux.HandleFunc("/ws", s.HandleWS)
 
 	server := &http.Server{
-		Addr:         addr,
-		Handler:      mux,
-		ReadTimeout:  10 * time.Second,
-		WriteTimeout: 30 * time.Second,
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
 	}
+
+	s.serverMu.Lock()
+	s.httpServer = server
+	s.serverMu.Unlock()
 
 	// Start real-time components
 	go s.broadcastManager.Start(ctx)
@@ -123,44 +156,93 @@ func (s *Server) Start(ctx context.Context) error {
 	return server.ListenAndServe()
 }
 
-// Stop stops the WebSocket server
+// Stop gracefully stops the WebSocket server
 func (s *Server) Stop(ctx context.Context) error {
 	s.logger.Info("shutting down WebSocket server")
+	s.connectionsMu.Lock()
+	for id, conn := range s.connections {
+		conn.close()
+		delete(s.connections, id)
+	}
+	s.connectionsMu.Unlock()
+
+	s.serverMu.Lock()
+	srv := s.httpServer
+	s.serverMu.Unlock()
+	if srv != nil {
+		return srv.Shutdown(ctx)
+	}
 	return nil
 }
 
-// handleWS handles WebSocket connections
-func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
-	conn, err := s.upgrader.Upgrade(w, r, nil)
+// HandleWS handles WebSocket connections
+func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
+	if s.auth != nil {
+		headers := map[string]string{
+			"Authorization": r.Header.Get("Authorization"),
+		}
+		if _, err := s.auth.Authenticate(headers); err != nil {
+			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+			return
+		}
+	}
+
+	wsConn, err := s.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		s.logger.Error("WebSocket upgrade failed", slog.Any("error", err))
 		return
 	}
+	defer wsConn.Close()
 
 	connID := generateConnectionID()
+	now := time.Now()
 	connection := &Connection{
 		ID:            connID,
-		ConnectedAt:   time.Now(),
-		LastActivity:  time.Now(),
-		Subscriptions: make(map[string]chan []byte),
+		ConnectedAt:   now,
+		LastActivity:  now,
+		Subscriptions: make(map[string]struct{}),
+		send:          make(chan []byte, 128),
+		done:          make(chan struct{}),
 	}
 
 	s.connectionsMu.Lock()
 	s.connections[connID] = connection
 	s.connectionsMu.Unlock()
+	s.healthMonitor.AddConnection(connID, connection)
 
 	s.logger.Info("WebSocket connection established", slog.String("conn_id", connID))
 
+	// Writer goroutine ensures serialized writes to wsConn.
+	writerDone := make(chan struct{})
+	go func() {
+		defer close(writerDone)
+		for {
+			select {
+			case <-connection.done:
+				return
+			case payload := <-connection.send:
+				_ = wsConn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+				if err := wsConn.WriteMessage(websocket.TextMessage, payload); err != nil {
+					s.logger.Debug("WebSocket write error", slog.String("conn_id", connID), slog.Any("error", err))
+					return
+				}
+			}
+		}
+	}()
+
 	defer func() {
+		connection.close()
+		s.healthMonitor.RemoveConnection(connID)
 		s.connectionsMu.Lock()
 		delete(s.connections, connID)
 		s.connectionsMu.Unlock()
+		<-writerDone
 		s.logger.Info("WebSocket connection closed", slog.String("conn_id", connID))
 	}()
 
-	// Handle messages
+	// Handle incoming messages
 	for {
-		_, message, err := conn.ReadMessage()
+		_, message, err := wsConn.ReadMessage()
 		if err != nil {
 			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
 				s.logger.Error("WebSocket read error", slog.Any("error", err))
@@ -168,7 +250,9 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 
-		var msg map[string]interface{}
+		connection.touch()
+
+		var msg map[string]any
 		if err := json.Unmarshal(message, &msg); err != nil {
 			s.logger.Error("Invalid WebSocket message", slog.Any("error", err))
 			continue
@@ -178,8 +262,50 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// GetConnections returns a snapshot of active connection IDs.
+func (s *Server) GetConnections() []string {
+	s.connectionsMu.RLock()
+	defer s.connectionsMu.RUnlock()
+	ids := make([]string, 0, len(s.connections))
+	for id := range s.connections {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+// GetSubscribers returns connection IDs subscribed to the given event type.
+func (s *Server) GetSubscribers(eventType string) []string {
+	s.connectionsMu.RLock()
+	defer s.connectionsMu.RUnlock()
+	var ids []string
+	for id, conn := range s.connections {
+		if _, ok := conn.Subscriptions[eventType]; ok {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// CloseConnection removes and closes a connection by ID.
+func (s *Server) CloseConnection(connID string) {
+	s.connectionsMu.Lock()
+	conn, ok := s.connections[connID]
+	if ok {
+		delete(s.connections, connID)
+	}
+	s.connectionsMu.Unlock()
+	if ok {
+		conn.close()
+	}
+}
+
+// BroadcastManager returns the server's broadcast manager.
+func (s *Server) BroadcastManager() *BroadcastManager {
+	return s.broadcastManager
+}
+
 // handleMessage processes incoming WebSocket messages
-func (s *Server) handleMessage(connID string, msg map[string]interface{}) {
+func (s *Server) handleMessage(connID string, msg map[string]any) {
 	typeReq, ok := msg["type"].(string)
 	if !ok {
 		return
@@ -200,9 +326,9 @@ func (s *Server) handleMessage(connID string, msg map[string]interface{}) {
 }
 
 // handleSubscribe handles subscription requests
-func (s *Server) handleSubscribe(connID string, msg map[string]interface{}) {
+func (s *Server) handleSubscribe(connID string, msg map[string]any) {
 	subType, ok := msg["event"].(string)
-	if !ok {
+	if !ok || subType == "" {
 		return
 	}
 
@@ -214,15 +340,12 @@ func (s *Server) handleSubscribe(connID string, msg map[string]interface{}) {
 		return
 	}
 
-	if _, exists := conn.Subscriptions[subType]; !exists {
-		conn.Subscriptions[subType] = make(chan []byte, 100)
-	}
-
+	conn.Subscriptions[subType] = struct{}{}
 	s.logger.Debug("Subscription created", slog.String("conn_id", connID), slog.String("event", subType))
 }
 
 // handleUnsubscribe handles unsubscription requests
-func (s *Server) handleUnsubscribe(connID string, msg map[string]interface{}) {
+func (s *Server) handleUnsubscribe(connID string, msg map[string]any) {
 	subType, ok := msg["event"].(string)
 	if !ok {
 		return
@@ -236,46 +359,41 @@ func (s *Server) handleUnsubscribe(connID string, msg map[string]interface{}) {
 		return
 	}
 
-	if ch, ok := conn.Subscriptions[subType]; ok {
-		close(ch)
+	if _, ok := conn.Subscriptions[subType]; ok {
 		delete(conn.Subscriptions, subType)
 		s.logger.Debug("Subscription removed", slog.String("conn_id", connID), slog.String("event", subType))
 	}
 }
 
 // handleGetTopology handles topology subscription requests
-func (s *Server) handleGetTopology(connID string, msg map[string]interface{}) {
-	s.connectionsMu.Lock()
-	defer s.connectionsMu.Unlock()
-
-	conn, exists := s.connections[connID]
-	if !exists {
+func (s *Server) handleGetTopology(connID string, msg map[string]any) {
+	if s.topologySvc == nil {
 		return
 	}
 
 	clusterID := "default"
-	if cid, ok := msg["cluster_id"].(string); ok {
+	if cid, ok := msg["cluster_id"].(string); ok && cid != "" {
 		clusterID = cid
 	}
 
 	// Get current topology
-	ctx := context.Background()
-	topologyData, err := s.topologySvc.GetTopology(ctx, clusterID, "graph", 2)
+	topologyData, err := s.topologySvc.GetTopology(context.Background(), clusterID, "graph", 2)
 	if err != nil {
 		s.logger.Error("Failed to get topology", slog.Any("error", err))
 		return
 	}
 
-	// Convert to frontend format
 	payload, err := convertToTopologyResponse(topologyData)
 	if err != nil {
 		s.logger.Error("Failed to convert topology response", slog.Any("error", err))
 		return
 	}
 
-	payloadJSON, _ := json.Marshal(payload)
+	payloadJSON, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
 
-	// Broadcast to all subscribers
 	s.broadcastToSubscribers("topology:update", payloadJSON)
 }
 
@@ -285,11 +403,11 @@ func (s *Server) broadcastToSubscribers(eventType string, payload []byte) {
 	defer s.connectionsMu.RUnlock()
 
 	for _, conn := range s.connections {
-		if ch, ok := conn.Subscriptions[eventType]; ok {
+		if _, ok := conn.Subscriptions[eventType]; ok {
 			select {
-			case ch <- payload:
+			case conn.send <- payload:
 			default:
-				s.logger.Warn("WebSocket channel full, dropping message", slog.String("event", eventType))
+				s.logger.Warn("WebSocket send buffer full, dropping message", slog.String("event", eventType))
 			}
 		}
 	}
@@ -297,33 +415,34 @@ func (s *Server) broadcastToSubscribers(eventType string, payload []byte) {
 
 // sendPong sends a pong response
 func (s *Server) sendPong(connID string) {
-	s.connectionsMu.Lock()
-	defer s.connectionsMu.Unlock()
-
+	s.connectionsMu.RLock()
 	conn, exists := s.connections[connID]
+	s.connectionsMu.RUnlock()
 	if !exists {
 		return
 	}
 
-	conn.LastActivity = time.Now()
-	s.sendToConnection(connID, map[string]string{"status": "pong"})
+	conn.touch()
+	s.sendToConnection(connID, map[string]any{"status": "pong"})
 }
 
 // sendToConnection sends a message to a specific connection
-func (s *Server) sendToConnection(connID string, message map[string]interface{}) {
+func (s *Server) sendToConnection(connID string, message map[string]any) {
 	s.connectionsMu.RLock()
-	defer s.connectionsMu.RUnlock()
-
 	conn, exists := s.connections[connID]
+	s.connectionsMu.RUnlock()
 	if !exists {
 		return
 	}
 
-	for _, ch := range conn.Subscriptions {
-		select {
-		case ch <- []byte(jsonEncode(message)):
-		default:
-		}
+	data, err := json.Marshal(message)
+	if err != nil {
+		return
+	}
+	select {
+	case conn.send <- data:
+	default:
+		s.logger.Warn("WebSocket send buffer full, dropping direct message", slog.String("conn_id", connID))
 	}
 }
 
@@ -385,17 +504,18 @@ func generateConnectionID() string {
 }
 
 func generateRandomString(n int) string {
-	const letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-	b := make([]byte, n)
-	for i := range b {
-		b[i] = letters[time.Now().UnixNano()%int64(len(letters))]
-	}
-	return string(b)
+	b := make([]byte, (n+1)/2)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)[:n]
 }
 
 // heartbeatLoop sends periodic heartbeats to all connections
 func (s *Server) heartbeatLoop(ctx context.Context) {
-	ticker := time.NewTicker(time.Duration(s.config.Heartbeat) * time.Second)
+	interval := time.Duration(s.config.Heartbeat) * time.Second
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	for {
@@ -405,7 +525,7 @@ func (s *Server) heartbeatLoop(ctx context.Context) {
 		case <-ticker.C:
 			s.connectionsMu.RLock()
 			for _, conn := range s.connections {
-				conn.LastActivity = time.Now()
+				conn.touch()
 			}
 			s.connectionsMu.RUnlock()
 		}
@@ -418,55 +538,64 @@ func (s *Server) heartbeatLoop(ctx context.Context) {
 
 // startTopologySyncer starts the topology syncer
 func (s *Server) startTopologySyncer(ctx context.Context) {
-	ts := NewTopologySyncer(
+	if s.agentRepo == nil || s.relRepo == nil {
+		return
+	}
+	s.topologySyncer = NewTopologySyncer(
 		s.broadcastManager,
 		s.agentRepo,
 		s.relRepo,
 		s.logger,
 	)
-	go ts.SyncTopology(ctx, "")
+	go s.topologySyncer.SyncTopology(ctx, "")
 	s.logger.Info("topology syncer started")
 }
 
 // startIncidentNotifier starts the incident notifier
 func (s *Server) startIncidentNotifier(ctx context.Context) {
-	in := NewIncidentNotifier(
+	s.incidentNotifier = NewIncidentNotifier(
 		s.broadcastManager,
-		incidentRepo,
+		s.incidentRepo,
 		s.logger,
 	)
-	in.SubscribeToIncidents(func(msg []byte) {
-		s.broadcastManager.Broadcast(msg)
+	s.incidentNotifier.SubscribeToIncidents(func(msg []byte) {
+		s.broadcastToSubscribers("incident:update", msg)
 	})
 	s.logger.Info("incident notifier started")
 }
 
 // startHeartbeatStreamer starts the heartbeat streamer
 func (s *Server) startHeartbeatStreamer(ctx context.Context) {
-	ahs := NewAgentHeartbeatStreamer(
+	if s.agentRepo == nil || s.relRepo == nil {
+		return
+	}
+	s.heartbeatStreamer = NewAgentHeartbeatStreamer(
 		s.broadcastManager,
 		s.agentRepo,
 		s.relRepo,
 		s.logger,
 		5*time.Second,
 	)
-	go ahs.Start(ctx)
+	go s.heartbeatStreamer.Start(ctx)
 	s.logger.Info("heartbeat streamer started")
 }
 
 // startReliableDelivery starts the reliable delivery processor
 func (s *Server) startReliableDelivery(ctx context.Context) {
-	rd := NewReliableDelivery(
+	s.reliableDelivery = NewReliableDelivery(
 		s.messageQueue,
+		s.broadcastManager,
 		s.logger,
 	)
-	go rd.Start(ctx)
+	go s.reliableDelivery.Start(ctx)
 	s.logger.Info("reliable delivery started")
 }
 
 // startHealthMonitor starts the connection health monitor
 func (s *Server) startHealthMonitor(ctx context.Context) {
-	hm := s.healthMonitor
-	go hm.Start(ctx)
+	if s.healthMonitor == nil {
+		return
+	}
+	go s.healthMonitor.Start(ctx)
 	s.logger.Info("health monitor started")
 }

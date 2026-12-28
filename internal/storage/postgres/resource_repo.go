@@ -217,6 +217,9 @@ func (r *ResourceRepository) ListResources(ctx context.Context, envID string, ki
 		results = append(results, &res)
 	}
 
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate resources: %w", err)
+	}
 	return results, nil
 }
 
@@ -244,6 +247,13 @@ func (r *ResourceRepository) UpsertRelationship(ctx context.Context, rel *models
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
 		)
+		ON CONFLICT (id) DO UPDATE SET
+			relationship_type = EXCLUDED.relationship_type,
+			confidence = EXCLUDED.confidence,
+			evidence_source = EXCLUDED.evidence_source,
+			valid_to = EXCLUDED.valid_to,
+			weight = EXCLUDED.weight,
+			attributes = EXCLUDED.attributes
 		RETURNING id, created_at;
 	`
 
@@ -303,6 +313,9 @@ func (r *ResourceRepository) GetRelationships(ctx context.Context, resourceID st
 		rels = append(rels, &rel)
 	}
 
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate relationships: %w", err)
+	}
 	return rels, nil
 }
 

@@ -263,7 +263,7 @@ Please return JSON with:
   ],
   "recommended_remediation": {
     "title": "Action title",
-    "action_type": "restart_pod",
+    "action_type": "restart_service",
     "parameters": {"target": "name"}
   }
 }`)

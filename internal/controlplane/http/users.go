@@ -3,6 +3,8 @@
 package http
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"time"
@@ -205,7 +207,11 @@ func (h *usersHandler) sendError(w http.ResponseWriter, message string, status i
 	json.NewEncoder(w).Encode(ErrorResponse{Error: message})
 }
 
-// generateAuthToken generates a simple auth token (in production, use proper JWT)
+// generateAuthToken generates a cryptographically random 256-bit hex token.
 func generateAuthToken() (string, error) {
-	return "dummy_token_" + time.Now().Format(time.RFC3339), nil
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
 }

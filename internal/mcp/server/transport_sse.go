@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -51,7 +52,7 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		if s.cfg.AuthToken != "" {
 			authHeader := r.Header.Get("Authorization")
 			token := strings.TrimPrefix(authHeader, "Bearer ")
-			if token != s.cfg.AuthToken {
+			if len(token) == 0 || subtle.ConstantTimeCompare([]byte(token), []byte(s.cfg.AuthToken)) != 1 {
 				http.Error(w, `{"jsonrpc":"2.0","error":{"code":-32000,"message":"Unauthorized"}}`, http.StatusUnauthorized)
 				return
 			}

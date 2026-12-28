@@ -7,21 +7,52 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
+	"encoding/json"
+	"sort"
 	"time"
 )
 
 // CanonicalPayload creates the deterministic byte string for cryptographic signing.
+// It uses structured JSON with sorted parameter keys to prevent delimiter smuggling
+// and ensure Parameters cannot be tampered with after signing.
 func CanonicalPayload(task SignedActionTask) []byte {
-	return []byte(fmt.Sprintf("%s|%s|%s|%s|%d|%d|%t",
-		task.TaskID,
-		task.ActionType,
-		task.Target,
-		task.ApprovedBy,
-		task.IssuedAt.Unix(),
-		task.ExpiresAt.Unix(),
-		task.DryRun,
-	))
+	type kv struct {
+		K string `json:"k"`
+		V string `json:"v"`
+	}
+	params := make([]kv, 0, len(task.Parameters))
+	if len(task.Parameters) > 0 {
+		keys := make([]string, 0, len(task.Parameters))
+		for k := range task.Parameters {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			params = append(params, kv{K: k, V: task.Parameters[k]})
+		}
+	}
+
+	payload := struct {
+		TaskID     string `json:"task_id"`
+		ActionType string `json:"action_type"`
+		Target     string `json:"target"`
+		Parameters []kv   `json:"parameters"`
+		ApprovedBy string `json:"approved_by"`
+		IssuedAt   int64  `json:"issued_at"`
+		ExpiresAt  int64  `json:"expires_at"`
+		DryRun     bool   `json:"dry_run"`
+	}{
+		TaskID:     task.TaskID,
+		ActionType: task.ActionType,
+		Target:     task.Target,
+		Parameters: params,
+		ApprovedBy: task.ApprovedBy,
+		IssuedAt:   task.IssuedAt.Unix(),
+		ExpiresAt:  task.ExpiresAt.Unix(),
+		DryRun:     task.DryRun,
+	}
+	b, _ := json.Marshal(payload)
+	return b
 }
 
 // SignTaskHMAC signs a remediation task with a shared secret key (HMAC-SHA256).

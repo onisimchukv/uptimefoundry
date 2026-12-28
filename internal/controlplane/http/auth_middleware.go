@@ -4,34 +4,42 @@ package http
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
-	"strings"
-	"time"
 
 	"github.com/onisimchukv/uptimefoundry/internal/auth"
 	"github.com/onisimchukv/uptimefoundry/internal/core/models"
 	"github.com/onisimchukv/uptimefoundry/internal/core/ports"
 )
 
-// AuthMiddleware enforces JWT token authentication
-type AuthMiddleware struct {
+type contextKey string
+
+const (
+	// UserContextKey stores the authenticated *models.User on the request context.
+	UserContextKey contextKey = "user"
+	// ClaimsContextKey stores the validated *auth.JWTClaims on the request context.
+	ClaimsContextKey contextKey = "claims"
+)
+
+// JWTAuthMiddleware enforces JWT token authentication and RBAC.
+type JWTAuthMiddleware struct {
 	jwtManager *auth.JWTManager
 	userRepo   ports.UserRepository
 	logger     *slog.Logger
 }
 
-// NewAuthMiddleware creates a new authentication middleware
-func NewAuthMiddleware(jwtManager *auth.JWTManager, userRepo ports.UserRepository, logger *slog.Logger) *AuthMiddleware {
-	return &AuthMiddleware{
+// NewJWTAuthMiddleware creates a new JWT authentication middleware.
+func NewJWTAuthMiddleware(jwtManager *auth.JWTManager, userRepo ports.UserRepository, logger *slog.Logger) *JWTAuthMiddleware {
+	return &JWTAuthMiddleware{
 		jwtManager: jwtManager,
 		userRepo:   userRepo,
 		logger:     logger,
 	}
 }
 
-// Middleware returns the HTTP handler middleware
-func (m *AuthMiddleware) Middleware(next http.Handler) http.Handler {
+// Middleware returns the HTTP handler middleware.
+func (m *JWTAuthMiddleware) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Skip authentication for public endpoints
 		if m.isPublicEndpoint(r.URL.Path) {
@@ -71,14 +79,14 @@ func (m *AuthMiddleware) Middleware(next http.Handler) http.Handler {
 		}
 
 		// Set user context
-		ctx := context.WithValue(r.Context(), "user", user)
-		ctx = context.WithValue(ctx, "claims", claims)
+		ctx := context.WithValue(r.Context(), UserContextKey, user)
+		ctx = context.WithValue(ctx, ClaimsContextKey, claims)
 
 		// Log authenticated request
 		m.logger.Info("authenticated request",
 			slog.String("user_id", claims.UserID),
 			slog.String("user_email", user.Email),
-			slog.String("user_role", user.Role),
+			slog.String("user_role", string(user.Role)),
 			slog.String("path", r.URL.Path),
 			slog.String("method", r.Method),
 		)
@@ -87,17 +95,16 @@ func (m *AuthMiddleware) Middleware(next http.Handler) http.Handler {
 	})
 }
 
-// RequireRole enforces role-based access control
-func (m *AuthMiddleware) RequireRole(allowedRoles ...models.UserRole) func(http.Handler) http.Handler {
+// RequireRole enforces role-based access control.
+func (m *JWTAuthMiddleware) RequireRole(allowedRoles ...models.UserRole) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			claims, ok := r.Context().Value("claims").(*auth.JWTClaims)
+			claims, ok := r.Context().Value(ClaimsContextKey).(*auth.JWTClaims)
 			if !ok {
 				m.sendError(w, "unauthorized: missing claims", http.StatusUnauthorized)
 				return
 			}
 
-			// Check if user has required role
 			hasRole := false
 			for _, role := range allowedRoles {
 				if claims.Role == string(role) {
@@ -116,21 +123,19 @@ func (m *AuthMiddleware) RequireRole(allowedRoles ...models.UserRole) func(http.
 	}
 }
 
-// isPublicEndpoint checks if the endpoint is public (no auth required)
-func (m *AuthMiddleware) isPublicEndpoint(path string) bool {
-	publicPaths := []string{
+// isPublicEndpoint checks if the endpoint is public (no auth required).
+func (m *JWTAuthMiddleware) isPublicEndpoint(path string) bool {
+	exactPublicPaths := []string{
 		"/healthz",
 		"/readyz",
 		"/api/v1/version",
 		"/api/v1/status",
-		"/api/v1/users",
 		"/api/v1/users/auth",
 		"/metrics",
-		"/logs",
 	}
 
-	for _, publicPath := range publicPaths {
-		if strings.HasPrefix(path, publicPath) {
+	for _, publicPath := range exactPublicPaths {
+		if path == publicPath {
 			return true
 		}
 	}
@@ -138,9 +143,9 @@ func (m *AuthMiddleware) isPublicEndpoint(path string) bool {
 	return false
 }
 
-// sendError sends an error response
-func (m *AuthMiddleware) sendError(w http.ResponseWriter, message string, status int) {
+// sendError sends an error response.
+func (m *JWTAuthMiddleware) sendError(w http.ResponseWriter, message string, status int) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(map[string]string{"error": message})
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
 }

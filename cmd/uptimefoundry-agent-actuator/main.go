@@ -62,11 +62,12 @@ func main() {
 		verifier = actuator.NewHMACVerifier([]byte("uptimefoundry-actuator-dev-key"))
 	}
 
-	// Local Security Policy Ceiling
+	// Local Security Policy Ceiling (aligned with SystemExecutor supported actions)
 	allowedActions := map[string]bool{
-		"systemd_restart": true,
-		"drop_caches":     true,
-		"tcp_kill":        true,
+		"restart_service":   true,
+		"reload_service":    true,
+		"restart_container": true,
+		"flush_cache":       true,
 	}
 	if customActions := os.Getenv("UPTIMEFOUNDRY_ACTUATOR_ALLOWED_ACTIONS"); customActions != "" {
 		allowedActions = make(map[string]bool)
@@ -83,6 +84,8 @@ func main() {
 	audit, err := actuator.NewFileAuditLogger(auditLogPath)
 	if err != nil {
 		logger.Warn("failed to initialize audit log", slog.Any("error", err))
+	} else {
+		defer audit.Close()
 	}
 
 	executor := actuator.NewSystemExecutor()

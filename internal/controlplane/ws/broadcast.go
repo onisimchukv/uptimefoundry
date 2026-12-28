@@ -160,6 +160,9 @@ func (bm *BroadcastManager) processAgentEvents(ctx context.Context) {
 
 // broadcastTopologyEvent broadcasts a topology event
 func (bm *BroadcastManager) broadcastTopologyEvent(event TopologyEvent) {
+	if bm.server == nil {
+		return
+	}
 	payload, _ := json.Marshal(event)
 	bm.server.broadcastToSubscribers("topology:update", payload)
 	bm.logger.Debug("broadcasted topology event", slog.Any("event", event))
@@ -167,6 +170,9 @@ func (bm *BroadcastManager) broadcastTopologyEvent(event TopologyEvent) {
 
 // broadcastIncidentEvent broadcasts an incident event
 func (bm *BroadcastManager) broadcastIncidentEvent(event IncidentEvent) {
+	if bm.server == nil {
+		return
+	}
 	payload, _ := json.Marshal(event)
 	bm.server.broadcastToSubscribers("incident:update", payload)
 	bm.logger.Debug("broadcasted incident event", slog.Any("event", event))
@@ -174,6 +180,9 @@ func (bm *BroadcastManager) broadcastIncidentEvent(event IncidentEvent) {
 
 // broadcastAgentEvent broadcasts an agent event
 func (bm *BroadcastManager) broadcastAgentEvent(event AgentEvent) {
+	if bm.server == nil {
+		return
+	}
 	payload, _ := json.Marshal(event)
 	bm.server.broadcastToSubscribers("agent:update", payload)
 	bm.logger.Debug("broadcasted agent event", slog.Any("event", event))
@@ -201,9 +210,10 @@ type TopologySyncer struct {
 
 // TopologyCache caches topology snapshots
 type TopologyCache struct {
-	mu      sync.RWMutex
+	mu        sync.RWMutex
 	snapshots map[string]*TopologySnapshot
-	ttl     time.Duration
+	ttl       time.Duration
+	version   string
 }
 
 // TopologySnapshot represents a cached topology snapshot
@@ -282,25 +292,27 @@ func (ts *TopologySyncer) SyncTopology(ctx context.Context, clusterID string) {
 	}
 
 	// Update cache
+	ts.cache.mu.Lock()
 	ts.cache.snapshots[clusterID] = newSnapshot
+	ts.cache.mu.Unlock()
 }
 
 // calculateDeltas calculates the differences between two snapshots
 func (ts *TopologySyncer) calculateDeltas(old, new *TopologySnapshot) Deltas {
 	return Deltas{
-		nodesAdded:     ts.diffSets(old.Nodes, new.Nodes),
-		nodesRemoved:   ts.diffSets(new.Nodes, old.Nodes),
-		edgesAdded:     ts.diffSets(old.Edges, new.Edges),
-		edgesRemoved:   ts.diffSets(new.Edges, old.Edges),
+		nodesAdded:   diffMaps(old.Nodes, new.Nodes),
+		nodesRemoved: diffMaps(new.Nodes, old.Nodes),
+		edgesAdded:   diffMaps(old.Edges, new.Edges),
+		edgesRemoved: diffMaps(new.Edges, old.Edges),
 	}
 }
 
-// diffSets calculates the difference between two sets
-func (ts *TopologySyncer) diffSets(old, new map[string]*models.Agent) []*models.Agent {
-	var added []*models.Agent
-	for id, node := range new {
-		if _, exists := old[id]; !exists {
-			added = append(added, node)
+// diffMaps returns elements present in next but missing from prev.
+func diffMaps[T any](prev, next map[string]T) []T {
+	var added []T
+	for id, item := range next {
+		if _, exists := prev[id]; !exists {
+			added = append(added, item)
 		}
 	}
 	return added
@@ -309,14 +321,11 @@ func (ts *TopologySyncer) diffSets(old, new map[string]*models.Agent) []*models.
 // getSnapshot retrieves or creates a snapshot
 func (ts *TopologySyncer) getSnapshot(ctx context.Context, clusterID string) (*TopologySnapshot, error) {
 	ts.cache.mu.RLock()
-	defer ts.cache.mu.RUnlock()
-
-	if snapshot, ok := ts.cache.snapshots[clusterID]; ok {
-		// Check TTL
-		if time.Since(snapshot.Timestamp) < ts.cache.ttl {
-			return snapshot, nil
-		}
+	if snapshot, ok := ts.cache.snapshots[clusterID]; ok && time.Since(snapshot.Timestamp) < ts.cache.ttl {
+		ts.cache.mu.RUnlock()
+		return snapshot, nil
 	}
+	ts.cache.mu.RUnlock()
 
 	// Create new snapshot
 	snapshot := &TopologySnapshot{
@@ -332,7 +341,9 @@ func (ts *TopologySyncer) getSnapshot(ctx context.Context, clusterID string) (*T
 		snapshot.Nodes[agent.AgentID] = agent
 	}
 
+	ts.cache.mu.Lock()
 	ts.cache.snapshots[clusterID] = snapshot
+	ts.cache.mu.Unlock()
 	return snapshot, nil
 }
 
@@ -446,38 +457,24 @@ func (ahs *AgentHeartbeatStreamer) updateAgentHealth(ctx context.Context) {
 	changes := make(map[string]bool)
 
 	for _, agent := range agents {
-		// Update last seen
-		agent.LastSeen = time.Now()
-		agent.LastHeartbeatAt = time.Now()
-
-		// Update health status based on last heartbeat
-		if time.Since(agent.LastHeartbeatAt) > 30*time.Second {
-			agent.HealthStatus = models.StatusUnhealthy
-		} else {
-			agent.HealthStatus = models.StatusHealthy
+		// Evaluate health status based on actual last heartbeat before mutating
+		newStatus := models.StatusHealthy
+		if agent.LastHeartbeatAt.IsZero() || time.Since(agent.LastHeartbeatAt) > 30*time.Second {
+			newStatus = models.StatusUnhealthy
 		}
 
-		// Check if status changed
-		// (simplified - would need to compare with previous state)
-		if agent.HealthStatus != models.StatusHealthy {
+		ahs.mu.Lock()
+		prev, exists := ahs.cache[agent.AgentID]
+		if !exists || prev.HealthStatus != newStatus {
 			changes[agent.AgentID] = true
 		}
-
-		// Update cache
-		ahs.mu.Lock()
-		if _, exists := ahs.cache[agent.AgentID]; !exists {
-			ahs.cache[agent.AgentID] = &AgentHealth{
-				AgentID:       agent.AgentID,
-				HealthStatus:  agent.HealthStatus,
-				LastHeartbeat: agent.LastHeartbeatAt,
-				LastSeen:      agent.LastSeen,
-				Uptime:        time.Since(agent.StartedAt),
-			}
+		ahs.cache[agent.AgentID] = &AgentHealth{
+			AgentID:       agent.AgentID,
+			HealthStatus:  newStatus,
+			LastHeartbeat: agent.LastHeartbeatAt,
+			LastSeen:      agent.LastSeen,
+			Uptime:        time.Since(agent.StartedAt),
 		}
-		ahs.cache[agent.AgentID].HealthStatus = agent.HealthStatus
-		ahs.cache[agent.AgentID].LastHeartbeat = agent.LastHeartbeatAt
-		ahs.cache[agent.AgentID].LastSeen = agent.LastSeen
-		ahs.cache[agent.AgentID].Uptime = time.Since(agent.StartedAt)
 		ahs.mu.Unlock()
 	}
 

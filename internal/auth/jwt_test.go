@@ -86,7 +86,6 @@ func TestValidateExpiredToken(t *testing.T) {
 	}
 
 	// Generate a token with past expiration
-	pastTime := time.Now().Add(-1 * time.Hour)
 	token, err := manager.GenerateToken("user-123", "operator", -1*time.Hour)
 	if err != nil {
 		t.Fatalf("Failed to generate token: %v", err)
@@ -146,9 +145,17 @@ func TestRefreshToken(t *testing.T) {
 		t.Error("Expected error for empty refresh token")
 	}
 
-	// Test with valid refresh token
-	refreshToken := "valid-refresh-token-123"
-	token, err := manager.RefreshToken(refreshToken)
+	// Test with invalid refresh token
+	if _, err := manager.RefreshToken("invalid-refresh-token"); err == nil {
+		t.Error("Expected error for invalid refresh token, got nil")
+	}
+
+	// Test with valid issued refresh token
+	initial, err := manager.GenerateToken("user-123", "operator", 15*time.Minute)
+	if err != nil {
+		t.Fatalf("Failed to generate initial token: %v", err)
+	}
+	token, err := manager.RefreshToken(initial.RefreshToken)
 	if err != nil {
 		t.Fatalf("Failed to refresh token: %v", err)
 	}
@@ -159,6 +166,14 @@ func TestRefreshToken(t *testing.T) {
 
 	if token.Token == "" {
 		t.Error("Refreshed token is empty")
+	}
+	if token.UserID != "user-123" || token.Role != "operator" {
+		t.Errorf("Expected preserved identity user-123/operator, got %s/%s", token.UserID, token.Role)
+	}
+
+	// Reusing rotated refresh token must fail
+	if _, err := manager.RefreshToken(initial.RefreshToken); err == nil {
+		t.Error("Expected error when reusing rotated refresh token, got nil")
 	}
 }
 

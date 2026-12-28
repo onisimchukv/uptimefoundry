@@ -1,13 +1,18 @@
 'use client';
 
 import React, { useState } from 'react';
+import dynamic from 'next/dynamic';
 import { QueryProvider } from '../components/providers/QueryProvider';
 import { Layout } from '../components/Layout';
-import { TopologyGraph } from '../components/TopologyGraph';
 import { MonitoringDashboard } from '../components/MonitoringDashboard';
 import { IncidentManagement } from '../components/IncidentManagement';
 import { AIInvestigationViewer } from '../components/AIInvestigationViewer';
 import { RemediationControl } from '../components/RemediationControl';
+
+const TopologyGraph = dynamic(
+  () => import('../components/TopologyGraph').then((mod) => mod.TopologyGraph),
+  { ssr: false }
+);
 
 export default function Home() {
   const [activeTab, setActiveTab] = useState<'topology' | 'monitoring' | 'incidents' | 'investigations'>('topology');

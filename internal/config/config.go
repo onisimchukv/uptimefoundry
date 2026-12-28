@@ -282,7 +282,7 @@ func DefaultConfig() *Config {
 					Stdio: false,
 					SSE: MCPSSEConfig{
 						Enabled: true,
-						Port:    8081,
+						Port:    8082,
 					},
 				},
 			},

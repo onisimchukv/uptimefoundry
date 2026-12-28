@@ -11,6 +11,7 @@ var (
 	ErrSignatureInvalid       = errors.New("actuator: cryptographic signature is invalid")
 	ErrTaskExpired            = errors.New("actuator: action task has expired")
 	ErrTaskNotYetValid        = errors.New("actuator: action task timestamp is in the future")
+	ErrTaskReplayed           = errors.New("actuator: action task has already been processed")
 	ErrActionDeniedByCeiling  = errors.New("actuator: action type is denied by local policy ceiling")
 	ErrUnsupportedActionType  = errors.New("actuator: unsupported action type")
 	ErrMissingParameter       = errors.New("actuator: required parameter missing")

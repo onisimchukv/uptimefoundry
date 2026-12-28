@@ -76,7 +76,9 @@ client.interceptors.response.use(
     if (response?.status === 401) {
       // Token expired, clear and redirect to login
       clearAuthToken();
-      window.location.href = '/login';
+      if (typeof window !== 'undefined') {
+        window.location.href = '/login';
+      }
     }
     return Promise.reject({
       success: false,
@@ -96,10 +98,9 @@ client.interceptors.response.use(
 export async function getTopology(
   params: TopologyRequest
 ): Promise<TopologyResponse> {
-  const response = await client.get('/api/v1/topology', { params });
-  // The backend returns a raw JSON response with nodes, edges, and metadata
-  // No ApiResponse wrapper needed
-  return response.data as TopologyResponse;
+  // Response interceptor already unwraps AxiosResponse.data, and baseURL includes /api/v1.
+  const data = await client.get<unknown, TopologyResponse>('/topology/subgraph', { params });
+  return data;
 }
 
 export async function getTopologyStream(
@@ -116,38 +117,63 @@ export async function getTopologyStream(
 export async function getMetrics(
   params: MetricsRequest
 ): Promise<ApiResponse<MetricsResponse>> {
-  // Backend expects POST to /api/v1/telemetry/metrics/query
+  // Backend expects POST to /api/v1/telemetry/metrics/query and returns telemetry.MetricResult.
   const requestBody = {
     query: params.metrics.join(','),
     time: new Date(params.startTime).toISOString(),
   };
-  
-  const response = await client.post('/api/v1/telemetry/metrics/query', requestBody, {
+
+  const result = await client.post<
+    unknown,
+    {
+      result_type?: string;
+      series?: {
+        metric: Record<string, string>;
+        points: { timestamp: string; value: number }[];
+      }[];
+    }
+  >('/telemetry/metrics/query', requestBody, {
     params: {
       startTime: params.startTime,
       endTime: params.endTime,
       resolution: params.resolution,
     },
   });
-  
-  // Parse Prometheus-style response
-  const prometheusResponse = response.data as { resultType?: string; series?: { metric: Record<string, string>; values: [number, number][]; labels: Record<string, string> }[] };
-  
-  if (prometheusResponse.resultType === 'vector') {
+
+  if (result && Array.isArray(result.series)) {
+    const labelSet = new Set<string>();
     const metricsResponse: MetricsResponse = {
-      series: prometheusResponse.series?.map(s => ({
-        metric: Object.entries(s.metric)
+      series: result.series.map((s) => {
+        const rawLabels = s.metric || {};
+        const metricName = rawLabels.__name__ || params.metrics[0] || 'metric';
+        const labels = Object.entries(rawLabels)
           .filter(([k]) => k !== '__name__')
-          .reduce((acc, [key, value]) => ({ ...acc, [key]: value }), {}),
-        values: s.values,
-        labels: s.labels,
-      })) || [],
-      labels: prometheusResponse.series?.[0]?.labels || [],
+          .reduce<Record<string, string>>((acc, [key, value]) => {
+            labelSet.add(key);
+            acc[key] = value;
+            return acc;
+          }, {});
+        return {
+          metric: metricName,
+          values: (s.points || []).map((p) => [new Date(p.timestamp).getTime(), p.value]),
+          labels,
+        };
+      }),
+      labels: Array.from(labelSet),
     };
     return { success: true, data: metricsResponse, timestamp: new Date().toISOString() };
   }
-  
-  return { success: false, error: { code: 'INVALID_RESPONSE', message: 'Invalid metrics response format', details: prometheusResponse }, timestamp: new Date().toISOString() };
+
+  return {
+    success: false,
+    error: {
+      code: 'INVALID_RESPONSE',
+      message: 'Invalid metrics response format',
+      details: result ? { response: result } : undefined,
+      requestId: uuidv4(),
+    },
+    timestamp: new Date().toISOString(),
+  };
 }
 
 // ============ Logs API ============
@@ -155,43 +181,39 @@ export async function getMetrics(
 export async function getLogs(
   params: LogsRequest
 ): Promise<ApiResponse<LogsResponse>> {
-  // Backend expects POST to /api/v1/telemetry/logs/query
+  // Backend expects POST to /api/v1/telemetry/logs/query with {query, start, end, limit}.
+  const selectors: string[] = ['job="loki"'];
+  if (params.service && params.service !== '*') selectors.push(`service="${params.service}"`);
+  if (params.container) selectors.push(`container="${params.container}"`);
+  if (params.level) selectors.push(`level="${params.level}"`);
+
   const requestBody = {
-    query: `{job="loki",${params.service ? `service="${params.service}"` : ''}${params.container ? `container="${params.container}"` : ''}${params.level ? `level="${params.level}"` : ''}}`,
+    query: `{${selectors.join(',')}}`,
     limit: params.limit,
-    startTime: params.startTime,
-    endTime: params.endTime,
+    start: params.startTime,
+    end: params.endTime,
   };
-  
-  const response = await client.post('/api/v1/telemetry/logs/query', requestBody);
-  
-  // Parse Loki-style response
-  const lokiResponse = response.data as { results?: { stream: string; values: [string, string][] }[] };
-  
-  const entries: LogEntry[] = [];
-  lokiResponse.results?.forEach(result => {
-    result.values.forEach(([timestamp, json]) => {
-      try {
-        const logData: LogEntry = {
-          timestamp: new Date(timestamp).toISOString(),
-          message: json,
-          level: 'info',
-          service: params.service || 'unknown',
-          container: params.container || 'unknown',
-        };
-        entries.push(logData);
-      } catch (e) {
-        // Skip malformed entries
-      }
-    });
-  });
-  
+
+  const result = await client.post<
+    unknown,
+    { entries?: { timestamp: string; line: string; labels?: Record<string, string> }[]; total?: number }
+  >('/telemetry/logs/query', requestBody);
+
+  const entries: LogEntry[] = (result?.entries || []).map((e, idx) => ({
+    id: `${e.timestamp}-${idx}`,
+    timestamp: new Date(e.timestamp).toISOString(),
+    message: e.line,
+    level: (e.labels?.level as LogEntry['level']) || 'info',
+    service: e.labels?.service || params.service || 'unknown',
+    container: e.labels?.container || params.container || 'unknown',
+  }));
+
   const logsResponse: LogsResponse = {
     entries,
-    total: entries.length,
+    total: result?.total ?? entries.length,
     hasNextPage: entries.length >= params.limit,
   };
-  
+
   return { success: true, data: logsResponse, timestamp: new Date().toISOString() };
 }
 
@@ -208,29 +230,32 @@ export async function followLogs(
 export async function getIncidents(
   params: IncidentsRequest
 ): Promise<ApiResponse<IncidentsResponse>> {
-  const response = await client.get('/incidents', { params });
-  return { success: true, data: response.data as IncidentsResponse, timestamp: new Date().toISOString() };
+  const data = await client.get<unknown, IncidentsResponse | Incident[]>('/incidents', { params });
+  const normalized: IncidentsResponse = Array.isArray(data)
+    ? { incidents: data, total: data.length, hasNextPage: false }
+    : data;
+  return { success: true, data: normalized, timestamp: new Date().toISOString() };
 }
 
 export async function createIncident(
   data: IncidentCreateRequest
 ): Promise<ApiResponse<Incident>> {
-  const response = await client.post('/incidents', data);
-  return { success: true, data: response.data, timestamp: new Date().toISOString() };
+  const created = await client.post<unknown, Incident>('/incidents', data);
+  return { success: true, data: created, timestamp: new Date().toISOString() };
 }
 
 export async function updateIncident(
   incidentId: string,
   data: IncidentUpdateRequest
 ): Promise<ApiResponse<Incident>> {
-  const response = await client.patch(`/incidents/${incidentId}`, data);
-  return { success: true, data: response.data, timestamp: new Date().toISOString() };
+  const updated = await client.patch<unknown, Incident>(`/incidents/${incidentId}`, data);
+  return { success: true, data: updated, timestamp: new Date().toISOString() };
 }
 
 export async function deleteIncident(
   incidentId: string
 ): Promise<ApiResponse<null>> {
-  const response = await client.delete(`/incidents/${incidentId}`);
+  await client.delete(`/incidents/${incidentId}`);
   return { success: true, data: null, timestamp: new Date().toISOString() };
 }
 
@@ -239,15 +264,17 @@ export async function deleteIncident(
 export async function triggerInvestigation(
   params: InvestigationRequest
 ): Promise<ApiResponse<InvestigationResponse>> {
-  const response = await client.post('/investigations', params);
-  return { success: true, data: response.data as InvestigationResponse, timestamp: new Date().toISOString() };
+  const data = await client.post<unknown, InvestigationResponse>('/incidents/investigate', params);
+  return { success: true, data, timestamp: new Date().toISOString() };
 }
 
 export async function getInvestigation(
   investigationId: string
 ): Promise<ApiResponse<InvestigationResponse>> {
-  const response = await client.get(`/investigations/${investigationId}`);
-  return { success: true, data: response.data as InvestigationResponse, timestamp: new Date().toISOString() };
+  const data = await client.get<unknown, InvestigationResponse>('/investigations', {
+    params: { id: investigationId },
+  });
+  return { success: true, data, timestamp: new Date().toISOString() };
 }
 
 export async function getInvestigations(
@@ -262,8 +289,10 @@ export async function getInvestigations(
   if (params?.limit) queryParams.append('limit', params.limit.toString());
   if (params?.offset) queryParams.append('offset', params.offset.toString());
 
-  const response = await client.get(`/investigations${queryParams.toString() ? '?' + queryParams.toString() : ''}`);
-  return { success: true, data: response.data as InvestigationsResponse, timestamp: new Date().toISOString() };
+  const data = await client.get<unknown, InvestigationsResponse>(
+    `/investigations${queryParams.toString() ? '?' + queryParams.toString() : ''}`
+  );
+  return { success: true, data, timestamp: new Date().toISOString() };
 }
 
 // ============ Actions API ============
@@ -271,24 +300,27 @@ export async function getInvestigations(
 export async function initiateAction(
   params: ActionsRequest
 ): Promise<ApiResponse<ActionsResponse>> {
-  const response = await client.post('/actions', params);
-  return { success: true, data: response.data as ActionsResponse, timestamp: new Date().toISOString() };
+  const data = await client.post<unknown, ActionsResponse>('/actions', params);
+  return { success: true, data, timestamp: new Date().toISOString() };
 }
 
 export async function approveAction(
   actionId: string,
   approval: ActionApprovalRequest
 ): Promise<ApiResponse<ActionsResponse>> {
-  const response = await client.post(`/actions/${actionId}/approve`, approval);
-  return { success: true, data: response.data as ActionsResponse, timestamp: new Date().toISOString() };
+  const data = await client.post<unknown, ActionsResponse>('/remediations/approve', {
+    id: actionId,
+    ...approval,
+  });
+  return { success: true, data, timestamp: new Date().toISOString() };
 }
 
 export async function rejectAction(
   actionId: string,
   reason: string
 ): Promise<ApiResponse<ActionsResponse>> {
-  const response = await client.post(`/actions/${actionId}/reject`, { reason });
-  return { success: true, data: response.data as ActionsResponse, timestamp: new Date().toISOString() };
+  const data = await client.post<unknown, ActionsResponse>(`/actions/${actionId}/reject`, { reason });
+  return { success: true, data, timestamp: new Date().toISOString() };
 }
 
 // ============ Remediation API ============
@@ -296,8 +328,10 @@ export async function rejectAction(
 export async function getRemediation(
   remediationId: string
 ): Promise<ApiResponse<RemediationAction>> {
-  const response = await client.get(`/remediation/${remediationId}`);
-  return { success: true, data: response.data, timestamp: new Date().toISOString() };
+  const data = await client.get<unknown, RemediationAction>('/remediations', {
+    params: { id: remediationId },
+  });
+  return { success: true, data, timestamp: new Date().toISOString() };
 }
 
 export async function executeRemediation(
@@ -305,18 +339,18 @@ export async function executeRemediation(
   targetId?: string,
   mode: 'single' | 'all' = 'all'
 ): Promise<ApiResponse<RemediationAction>> {
-  const response = await client.post(`/remediation/${remediationId}/execute`, {
+  const data = await client.post<unknown, RemediationAction>(`/remediation/${remediationId}/execute`, {
     targetId,
     mode,
   });
-  return { success: true, data: response.data, timestamp: new Date().toISOString() };
+  return { success: true, data, timestamp: new Date().toISOString() };
 }
 
 export async function cancelRemediation(
   remediationId: string
 ): Promise<ApiResponse<RemediationAction>> {
-  const response = await client.post(`/remediation/${remediationId}/cancel`);
-  return { success: true, data: response.data, timestamp: new Date().toISOString() };
+  const data = await client.post<unknown, RemediationAction>(`/remediation/${remediationId}/cancel`);
+  return { success: true, data, timestamp: new Date().toISOString() };
 }
 
 export async function updateRemediationProgress(
@@ -327,8 +361,8 @@ export async function updateRemediationProgress(
     details: string[];
   }>
 ): Promise<ApiResponse<RemediationAction>> {
-  const response = await client.patch(`/remediation/${remediationId}/progress`, progress);
-  return { success: true, data: response.data, timestamp: new Date().toISOString() };
+  const data = await client.patch<unknown, RemediationAction>(`/remediation/${remediationId}/progress`, progress);
+  return { success: true, data, timestamp: new Date().toISOString() };
 }
 
 export async function addRemediationLog(
@@ -338,8 +372,8 @@ export async function addRemediationLog(
     message: string;
   }
 ): Promise<ApiResponse<RemediationAction>> {
-  const response = await client.post(`/remediation/${remediationId}/logs`, log);
-  return { success: true, data: response.data, timestamp: new Date().toISOString() };
+  const data = await client.post<unknown, RemediationAction>(`/remediation/${remediationId}/logs`, log);
+  return { success: true, data, timestamp: new Date().toISOString() };
 }
 
 // ============ Monitoring API ============

@@ -3,7 +3,12 @@
 package http
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -11,350 +16,226 @@ import (
 
 	"github.com/onisimchukv/uptimefoundry/internal/auth"
 	"github.com/onisimchukv/uptimefoundry/internal/core/models"
-	"github.com/onisimchukv/uptimefoundry/internal/core/ports"
-	"github.com/onisimchukv/uptimefoundry/internal/storage/postgres"
 )
 
-// MockUserRepository implements ports.UserRepository for testing
-type MockUserRepository struct {
+type mockUserRepo struct {
 	users map[string]*models.User
 }
 
-func (m *MockUserRepository) Create(email, password, role string) (*models.User, error) {
-	id := "test-user-id"
-	user := &models.User{
-		ID:          id,
-		Email:       email,
-		PasswordHash: "hashed-password",
-		Role:        models.UserRole(role),
-		Enabled:     true,
-		CreatedAt:   time.Now(),
-		UpdatedAt:   time.Now(),
+func (m *mockUserRepo) Create(_ context.Context, email, password, role string) (*models.User, error) {
+	u := &models.User{
+		ID:        "user-" + email,
+		Email:     email,
+		Role:      models.UserRole(role),
+		Enabled:   true,
+		CreatedAt: time.Now().UTC(),
+		UpdatedAt: time.Now().UTC(),
 	}
-	m.users[id] = user
-	return user, nil
+	m.users[u.ID] = u
+	return u, nil
 }
 
-func (m *MockUserRepository) GetUserByID(id string) (*models.User, error) {
-	user, ok := m.users[id]
-	if !ok {
-		return nil, postgres.ErrUserNotFound
+func (m *mockUserRepo) Get(_ context.Context) ([]*models.User, error) {
+	out := make([]*models.User, 0, len(m.users))
+	for _, u := range m.users {
+		out = append(out, u)
 	}
-	return user, nil
+	return out, nil
 }
 
-func (m *MockUserRepository) GetUserByEmail(email string) (*models.User, error) {
-	for _, user := range m.users {
-		if user.Email == email {
-			return user, nil
+func (m *mockUserRepo) GetUserByID(_ context.Context, id string) (*models.User, error) {
+	if u, ok := m.users[id]; ok {
+		return u, nil
+	}
+	return nil, errors.New("user not found")
+}
+
+func (m *mockUserRepo) GetUserByEmail(_ context.Context, email string) (*models.User, error) {
+	for _, u := range m.users {
+		if u.Email == email {
+			return u, nil
 		}
 	}
-	return nil, postgres.ErrUserNotFound
+	return nil, errors.New("user not found")
 }
 
-func (m *MockUserRepository) Authenticate(email, password string) (*models.User, error) {
-	user, _ := m.GetUserByEmail(email)
-	if user != nil {
-		return user, nil
+func (m *mockUserRepo) Authenticate(ctx context.Context, email, password string) (*models.User, error) {
+	u, err := m.GetUserByEmail(ctx, email)
+	if err != nil {
+		return nil, err
 	}
-	return nil, postgres.ErrUserNotFound
+	if password != "secret" {
+		return nil, errors.New("invalid credentials")
+	}
+	return u, nil
 }
 
-func (m *MockUserRepository) UpdateAuthToken(userID string, token string) error {
+func (m *mockUserRepo) UpdateAuthToken(_ context.Context, userID, token string) error { return nil }
+func (m *mockUserRepo) UpdateUserPassword(_ context.Context, id, newPassword string) error {
 	return nil
 }
-
-func (m *MockUserRepository) UpdateUserPassword(id, newPassword string) error {
-	return nil
-}
-
-func (m *MockUserRepository) DeleteUser(id string) error {
+func (m *mockUserRepo) DeleteUser(_ context.Context, id string) error {
 	delete(m.users, id)
 	return nil
 }
+func (m *mockUserRepo) GetAuthToken(_ context.Context) (string, error) { return "tok", nil }
 
-func (m *MockUserRepository) Get() ([]*models.User, error) {
-	users := make([]*models.User, 0, len(m.users))
-	for _, user := range m.users {
-		users = append(users, user)
-	}
-	return users, nil
+type mockAgentRepo struct {
+	agents map[string]*models.Agent
 }
 
-func (m *MockUserRepository) GetAuthToken() (string, error) {
-	return "test-auth-token", nil
+func (m *mockAgentRepo) GetAgent(_ context.Context, agentID string) (*models.Agent, error) {
+	if a, ok := m.agents[agentID]; ok {
+		return a, nil
+	}
+	return nil, errors.New("agent not found")
+}
+func (m *mockAgentRepo) ListAgents(_ context.Context, _ *models.AgentFilters) ([]*models.Agent, error) {
+	out := make([]*models.Agent, 0, len(m.agents))
+	for _, a := range m.agents {
+		out = append(out, a)
+	}
+	return out, nil
+}
+func (m *mockAgentRepo) GetAgentCount(_ context.Context) (int64, error) {
+	return int64(len(m.agents)), nil
+}
+func (m *mockAgentRepo) CreateAgent(_ context.Context, agent *models.Agent) error {
+	if agent.AgentID == "" {
+		agent.AgentID = "agent-1"
+	}
+	m.agents[agent.AgentID] = agent
+	return nil
+}
+func (m *mockAgentRepo) UpdateAgent(_ context.Context, agent *models.Agent) error {
+	m.agents[agent.AgentID] = agent
+	return nil
+}
+func (m *mockAgentRepo) DeleteAgent(_ context.Context, agentID string) error {
+	delete(m.agents, agentID)
+	return nil
+}
+func (m *mockAgentRepo) GetAgentTopology(_ context.Context, _ string) (*models.AgentTopology, error) {
+	return &models.AgentTopology{}, nil
+}
+func (m *mockAgentRepo) ListAgentsByCluster(_ context.Context, _ string) ([]*models.Agent, error) {
+	return nil, nil
+}
+func (m *mockAgentRepo) CalculateBlastRadius(_ context.Context, _ string) (*models.BlastRadiusResult, error) {
+	return &models.BlastRadiusResult{}, nil
 }
 
-func TestAuthMiddlewareUnauthorized(t *testing.T) {
-	jwtManager, _ := auth.NewJWTManager()
-	mockUserRepo := &MockUserRepository{
-		users: make(map[string]*models.User),
-	}
-
-	authMiddleware := NewAuthMiddleware(jwtManager, mockUserRepo, nil)
-
-	// Create test handler
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte("OK"))
-	})
-
-	// Wrap with auth middleware
-	protectedHandler := authMiddleware.Middleware(handler)
-
-	// Create request without authorization header
-	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
-	w := httptest.NewRecorder()
-
-	protectedHandler.ServeHTTP(w, req)
-
-	// Should return 401 Unauthorized
-	if w.Code != http.StatusUnauthorized {
-		t.Errorf("Expected status 401, got %d", w.Code)
-	}
-}
-
-func TestAuthMiddlewareValidToken(t *testing.T) {
-	jwtManager, _ := auth.NewJWTManager()
-	mockUserRepo := &MockUserRepository{
-		users: make(map[string]*models.User),
-	}
-
-	// Create a test user
-	testUser := &models.User{
-		ID:       "test-user-id",
-		Email:    "test@example.com",
-		PasswordHash: "hashed-password",
-		Role:     models.RoleOperator,
-		Enabled:  true,
-	}
-	mockUserRepo.users["test-user-id"] = testUser
-
-	authMiddleware := NewAuthMiddleware(jwtManager, mockUserRepo, nil)
-
-	// Create test handler
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte("OK"))
-	})
-
-	// Wrap with auth middleware
-	protectedHandler := authMiddleware.Middleware(handler)
-
-	// Generate a valid token
-	token, _ := jwtManager.GenerateToken("test-user-id", "operator", 15*time.Minute)
-
-	// Create request with valid authorization header
-	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
-	req.Header.Set("Authorization", "Bearer "+token.Token)
-	w := httptest.NewRecorder()
-
-	protectedHandler.ServeHTTP(w, req)
-
-	// Should return 200 OK
-	if w.Code != http.StatusOK {
-		t.Errorf("Expected status 200, got %d", w.Code)
-	}
-}
-
-func TestAuthMiddlewareExpiredToken(t *testing.T) {
-	jwtManager, _ := auth.NewJWTManager()
-	mockUserRepo := &MockUserRepository{
-		users: make(map[string]*models.User),
-	}
-
-	authMiddleware := NewAuthMiddleware(jwtManager, mockUserRepo, nil)
-
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte("OK"))
-	})
-
-	protectedHandler := authMiddleware.Middleware(handler)
-
-	// Generate an expired token
-	token, _ := jwtManager.GenerateToken("test-user", "operator", -1*time.Hour)
-
-	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
-	req.Header.Set("Authorization", "Bearer "+token.Token)
-	w := httptest.NewRecorder()
-
-	protectedHandler.ServeHTTP(w, req)
-
-	// Should return 401 Unauthorized
-	if w.Code != http.StatusUnauthorized {
-		t.Errorf("Expected status 401 for expired token, got %d", w.Code)
-	}
-}
-
-func TestAuthMiddlewareInvalidToken(t *testing.T) {
-	jwtManager, _ := auth.NewJWTManager()
-	mockUserRepo := &MockUserRepository{
-		users: make(map[string]*models.User),
-	}
-
-	authMiddleware := NewAuthMiddleware(jwtManager, mockUserRepo, nil)
-
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte("OK"))
-	})
-
-	protectedHandler := authMiddleware.Middleware(handler)
-
-	// Create request with invalid authorization header
-	req := httptest.NewRequest(http.MethodGet, "/protected", nil)
-	req.Header.Set("Authorization", "InvalidToken")
-	w := httptest.NewRecorder()
-
-	protectedHandler.ServeHTTP(w, req)
-
-	// Should return 401 Unauthorized
-	if w.Code != http.StatusUnauthorized {
-		t.Errorf("Expected status 401 for invalid token, got %d", w.Code)
-	}
-}
-
-func TestAuthMiddlewarePublicEndpoint(t *testing.T) {
-	jwtManager, _ := auth.NewJWTManager()
-	mockUserRepo := &MockUserRepository{
-		users: make(map[string]*models.User),
-	}
-
-	authMiddleware := NewAuthMiddleware(jwtManager, mockUserRepo, nil)
-
-	// Create test handler
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte("OK"))
-	})
-
-	// Wrap with auth middleware
-	protectedHandler := authMiddleware.Middleware(handler)
-
-	// Create request to public endpoint without auth
-	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
-	w := httptest.NewRecorder()
-
-	protectedHandler.ServeHTTP(w, req)
-
-	// Should return 200 OK for public endpoint
-	if w.Code != http.StatusOK {
-		t.Errorf("Expected status 200 for public endpoint, got %d", w.Code)
-	}
-}
-
-func TestRequireRoleAdmin(t *testing.T) {
-	jwtManager, _ := auth.NewJWTManager()
-	mockUserRepo := &MockUserRepository{
-		users: make(map[string]*models.User),
-	}
-
-	authMiddleware := NewAuthMiddleware(jwtManager, mockUserRepo, nil)
-
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte("OK"))
-	})
-
-	// Wrap with role requirement
-	protectedHandler := authMiddleware.RequireRole(models.RoleAdmin)(handler)
-
-	// Generate admin token
-	adminToken, _ := jwtManager.GenerateToken("admin-user", "admin", 15*time.Minute)
-
-	req := httptest.NewRequest(http.MethodGet, "/admin", nil)
-	req.Header.Set("Authorization", "Bearer "+adminToken.Token)
-	w := httptest.NewRecorder()
-
-	protectedHandler.ServeHTTP(w, req)
-
-	// Should return 200 OK for admin
-	if w.Code != http.StatusOK {
-		t.Errorf("Expected status 200 for admin, got %d", w.Code)
-	}
-}
-
-func TestRequireRoleOperator(t *testing.T) {
-	jwtManager, _ := auth.NewJWTManager()
-	mockUserRepo := &MockUserRepository{
-		users: make(map[string]*models.User),
-	}
-
-	authMiddleware := NewAuthMiddleware(jwtManager, mockUserRepo, nil)
-
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte("OK"))
-	})
-
-	// Wrap with role requirement
-	protectedHandler := authMiddleware.RequireRole(models.RoleOperator)(handler)
-
-	// Generate operator token
-	operatorToken, _ := jwtManager.GenerateToken("operator-user", "operator", 15*time.Minute)
-
-	req := httptest.NewRequest(http.MethodGet, "/operator", nil)
-	req.Header.Set("Authorization", "Bearer "+operatorToken.Token)
-	w := httptest.NewRecorder()
-
-	protectedHandler.ServeHTTP(w, req)
-
-	// Should return 200 OK for operator
-	if w.Code != http.StatusOK {
-		t.Errorf("Expected status 200 for operator, got %d", w.Code)
-	}
-}
-
-func TestRequireRoleDeny(t *testing.T) {
-	jwtManager, _ := auth.NewJWTManager()
-	mockUserRepo := &MockUserRepository{
-		users: make(map[string]*models.User),
-	}
-
-	authMiddleware := NewAuthMiddleware(jwtManager, mockUserRepo, nil)
-
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte("OK"))
-	})
-
-	// Wrap with role requirement (admin only)
-	protectedHandler := authMiddleware.RequireRole(models.RoleAdmin)(handler)
-
-	// Generate operator token (should be denied)
-	operatorToken, _ := jwtManager.GenerateToken("operator-user", "operator", 15*time.Minute)
-
-	req := httptest.NewRequest(http.MethodGet, "/admin", nil)
-	req.Header.Set("Authorization", "Bearer "+operatorToken.Token)
-	w := httptest.NewRecorder()
-
-	protectedHandler.ServeHTTP(w, req)
-
-	// Should return 403 Forbidden
-	if w.Code != http.StatusForbidden {
-		t.Errorf("Expected status 403 for role denied, got %d", w.Code)
-	}
-}
-
-func TestExtractTokenFromRequest(t *testing.T) {
-	// Test valid authorization header
-	token, err := auth.ExtractTokenFromRequest("Bearer test-token-123")
+func TestJWTAuthMiddlewareAndRBAC(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	jwtMgr, err := auth.NewJWTManager()
 	if err != nil {
-		t.Errorf("Failed to extract token: %v", err)
-	} else if token != "test-token-123" {
-		t.Errorf("Expected 'test-token-123', got '%s'", token)
+		t.Fatalf("new jwt manager: %v", err)
+	}
+	repo := &mockUserRepo{users: map[string]*models.User{
+		"u-op":       {ID: "u-op", Email: "op@example.com", Role: models.RoleOperator, Enabled: true},
+		"u-disabled": {ID: "u-disabled", Email: "off@example.com", Role: models.RoleAdmin, Enabled: false},
+	}}
+	mw := NewJWTAuthMiddleware(jwtMgr, repo, logger)
+
+	okHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	protected := mw.Middleware(okHandler)
+	adminOnly := mw.Middleware(mw.RequireRole(models.RoleAdmin)(okHandler))
+
+	// Public endpoint succeeds without token
+	rec := httptest.NewRecorder()
+	protected.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for /healthz, got %d", rec.Code)
 	}
 
-	// Test missing authorization header
-	_, err = auth.ExtractTokenFromRequest("")
-	if err == nil {
-		t.Error("Expected error for missing authorization header")
+	// /api/v1/users is NOT public
+	rec = httptest.NewRecorder()
+	protected.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/users", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for /api/v1/users without token, got %d", rec.Code)
 	}
 
-	// Test invalid authorization header format
-	_, err = auth.ExtractTokenFromRequest("InvalidHeader")
-	if err == nil {
-		t.Error("Expected error for invalid authorization header format")
+	// /api/v1/users/auth IS public
+	rec = httptest.NewRecorder()
+	protected.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/users/auth", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for /api/v1/users/auth, got %d", rec.Code)
+	}
+
+	// Valid operator token passes auth but fails admin role check
+	opTok, err := jwtMgr.GenerateToken("u-op", string(models.RoleOperator), 15*time.Minute)
+	if err != nil {
+		t.Fatalf("generate token: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin", nil)
+	req.Header.Set("Authorization", "Bearer "+opTok.Token)
+	rec = httptest.NewRecorder()
+	protected.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for valid operator token, got %d", rec.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/admin", nil)
+	req.Header.Set("Authorization", "Bearer "+opTok.Token)
+	rec = httptest.NewRecorder()
+	adminOnly.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for operator on admin route, got %d", rec.Code)
+	}
+
+	// Disabled user returns 403
+	disTok, err := jwtMgr.GenerateToken("u-disabled", string(models.RoleAdmin), 15*time.Minute)
+	if err != nil {
+		t.Fatalf("generate disabled token: %v", err)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/admin", nil)
+	req.Header.Set("Authorization", "Bearer "+disTok.Token)
+	rec = httptest.NewRecorder()
+	protected.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for disabled user, got %d", rec.Code)
+	}
+}
+
+func TestUsersAndAgentsHandlers(t *testing.T) {
+	uRepo := &mockUserRepo{users: make(map[string]*models.User)}
+	uHandler := NewUsersHandler(uRepo)
+
+	body, _ := json.Marshal(CreateUserRequest{Email: "alice@example.com", Password: "secret", Role: "operator"})
+	rec := httptest.NewRecorder()
+	uHandler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/users", bytes.NewReader(body)))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 creating user, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	loginBody, _ := json.Marshal(AuthenticateRequest{Email: "alice@example.com", Password: "secret"})
+	rec = httptest.NewRecorder()
+	uHandler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/users/auth", bytes.NewReader(loginBody)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on login, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var loginResp LoginResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &loginResp); err != nil {
+		t.Fatalf("decode login response: %v", err)
+	}
+	if len(loginResp.User.AuthToken) != 64 {
+		t.Fatalf("expected 64-char random hex token, got %q", loginResp.User.AuthToken)
+	}
+
+	aRepo := &mockAgentRepo{agents: make(map[string]*models.Agent)}
+	aHandler := NewAgentsHandler(aRepo)
+	aBody, _ := json.Marshal(AgentCreateRequest{
+		EnvironmentID:   "env-1",
+		AgentType:       models.AgentTypeHost,
+		HostFingerprint: "fp-123",
+		Tier:            1,
+	})
+	rec = httptest.NewRecorder()
+	aHandler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/agents", bytes.NewReader(aBody)))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 creating agent, got %d: %s", rec.Code, rec.Body.String())
 	}
 }

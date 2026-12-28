@@ -6,7 +6,6 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/hex"
@@ -95,8 +94,12 @@ func (ca *CA) CreateBootstrapToken(envID string, maxUses int, duration time.Dura
 	ca.mu.Lock()
 	defer ca.mu.Unlock()
 
-	raw := uuid.NewString()
-	token := hex.EncodeToString(sha256.New().Sum([]byte(raw)))[:32]
+	randBytes := make([]byte, 24)
+	if _, err := rand.Read(randBytes); err != nil {
+		// Fall back to UUID-derived token only if CSPRNG fails
+		return uuid.NewString()
+	}
+	token := hex.EncodeToString(randBytes)
 
 	ca.tokens[token] = &EnrollmentToken{
 		Token:         token,

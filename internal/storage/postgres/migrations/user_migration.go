@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"math/rand"
 	"time"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 // generateRandomString generates a random string of the given length.

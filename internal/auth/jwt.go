@@ -3,18 +3,17 @@
 package auth
 
 import (
-	"bytes"
+	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
+	"strings"
+	"sync"
 	"time"
 )
 
@@ -55,11 +54,20 @@ const (
 	RoleViewer   UserRole = "viewer"
 )
 
+// refreshEntry stores user metadata for an issued refresh token.
+type refreshEntry struct {
+	userID    string
+	role      string
+	expiresAt time.Time
+}
+
 // JWTManager handles JWT token generation and validation
 type JWTManager struct {
-	publicKey  *rsa.PublicKey
-	privateKey *rsa.PrivateKey
-	keyID      string
+	publicKey     *rsa.PublicKey
+	privateKey    *rsa.PrivateKey
+	keyID         string
+	refreshTokens map[string]refreshEntry
+	mu            sync.RWMutex
 }
 
 // NewJWTManager creates a new JWT manager with RSA keys
@@ -71,12 +79,16 @@ func NewJWTManager() (*JWTManager, error) {
 	}
 
 	publicKey := &privateKey.PublicKey
-	keyID, _ := generateKeyID()
+	keyID, err := generateKeyID()
+	if err != nil {
+		return nil, fmt.Errorf("failed to generate key id: %w", err)
+	}
 
 	return &JWTManager{
-		publicKey:  publicKey,
-		privateKey: privateKey,
-		keyID:      keyID,
+		publicKey:     publicKey,
+		privateKey:    privateKey,
+		keyID:         keyID,
+		refreshTokens: make(map[string]refreshEntry),
 	}, nil
 }
 
@@ -94,11 +106,19 @@ func (j *JWTManager) GenerateToken(userID, role string, expiresIn time.Duration)
 		return nil, fmt.Errorf("failed to encode token: %w", err)
 	}
 
-	// Generate refresh token (random string)
+	// Generate refresh token (random string) and track it for rotation
 	refreshToken, err := generateRandomToken(64)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate refresh token: %w", err)
 	}
+
+	j.mu.Lock()
+	j.refreshTokens[refreshToken] = refreshEntry{
+		userID:    userID,
+		role:      role,
+		expiresAt: time.Now().UTC().Add(7 * 24 * time.Hour),
+	}
+	j.mu.Unlock()
 
 	return &JWTToken{
 		Token:        tokenString,
@@ -134,19 +154,27 @@ func (j *JWTManager) ValidateToken(tokenString string) (*JWTClaims, error) {
 	return claims, nil
 }
 
-// RefreshToken refreshes an expired token using the refresh token
+// RefreshToken exchanges a valid issued refresh token for a new token pair (with rotation).
 func (j *JWTManager) RefreshToken(refreshToken string) (*JWTToken, error) {
 	if refreshToken == "" {
 		return nil, errors.New("refresh token required")
 	}
 
-	// In production, validate refresh token against database/storage
-	// For now, assume it's valid
+	j.mu.Lock()
+	entry, ok := j.refreshTokens[refreshToken]
+	if ok {
+		delete(j.refreshTokens, refreshToken)
+	}
+	j.mu.Unlock()
 
-	userID := "user-" + generateRandomString(16)
-	role := "operator" // Default role, should be fetched from storage
+	if !ok {
+		return nil, errors.New("invalid refresh token")
+	}
+	if time.Now().UTC().After(entry.expiresAt) {
+		return nil, errors.New("refresh token has expired")
+	}
 
-	return j.GenerateToken(userID, role, 15*time.Minute)
+	return j.GenerateToken(entry.userID, entry.role, 15*time.Minute)
 }
 
 // ExtractTokenFromRequest extracts JWT token from request headers
@@ -190,24 +218,30 @@ func generateRandomString(length int) string {
 
 // encodeToken encodes claims to a JWT token string
 func (j *JWTManager) encodeToken(claims *JWTClaims) (string, error) {
-	// Create header
-	header := map[string]interface{}{
+	header := map[string]any{
 		"alg": "RS256",
 		"typ": "JWT",
 		"kid": j.keyID,
 	}
 
-	// Encode header and claims
-	headerEncoded := base64URLEncode(marshalJSON(header))
-	claimsEncoded := base64URLEncode(marshalJSON(claims))
+	headerJSON, err := marshalJSON(header)
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal header: %w", err)
+	}
+	claimsJSON, err := marshalJSON(claims)
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal claims: %w", err)
+	}
 
-	// Sign the token
+	headerEncoded := base64URLEncode(headerJSON)
+	claimsEncoded := base64URLEncode(claimsJSON)
+
 	signature, err := j.signToken(headerEncoded, claimsEncoded)
 	if err != nil {
 		return "", err
 	}
 
-	return fmt.Sprintf("%s.%s.%s", headerEncoded, claimsEncoded, signature), nil
+	return fmt.Sprintf("%s.%s.%s", headerEncoded, claimsEncoded, base64URLEncode(signature)), nil
 }
 
 // decodeToken decodes and validates a JWT token
@@ -215,6 +249,31 @@ func (j *JWTManager) decodeToken(tokenString string) (*JWTClaims, error) {
 	parts := splitToken(tokenString)
 	if len(parts) != 3 {
 		return nil, errors.New("invalid token format")
+	}
+
+	// Validate header algorithm
+	headerJSON, err := base64URLDecode(parts[0])
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode header: %w", err)
+	}
+	var header struct {
+		Alg string `json:"alg"`
+	}
+	if err := unmarshalJSON(headerJSON, &header); err != nil {
+		return nil, fmt.Errorf("failed to parse header: %w", err)
+	}
+	if header.Alg != "RS256" {
+		return nil, fmt.Errorf("unsupported signing algorithm: %s", header.Alg)
+	}
+
+	// Verify RS256 signature against signing input
+	sigBytes, err := base64URLDecode(parts[2])
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode signature: %w", err)
+	}
+	hash := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+	if err := rsa.VerifyPKCS1v15(j.publicKey, crypto.SHA256, hash[:], sigBytes); err != nil {
+		return nil, errors.New("invalid token signature")
 	}
 
 	// Decode claims
@@ -228,36 +287,14 @@ func (j *JWTManager) decodeToken(tokenString string) (*JWTClaims, error) {
 		return nil, fmt.Errorf("failed to parse claims: %w", err)
 	}
 
-	// Verify signature
-	expectedSignature, err := j.signToken(parts[0], parts[1])
-	if err != nil {
-		return nil, fmt.Errorf("failed to verify signature: %w", err)
-	}
-
-	if parts[2] != string(expectedSignature) {
-		return nil, errors.New("invalid token signature")
-	}
-
 	return &claims, nil
 }
 
-// signToken signs the token parts
+// signToken signs the token parts using RS256 (PKCS#1 v1.5 with SHA-256).
 func (j *JWTManager) signToken(headerEncoded, claimsEncoded string) ([]byte, error) {
-	// Create message
-	message := fmt.Sprintf("%s.%s", headerEncoded, claimsEncoded)
-
-	// Hash the message
+	message := headerEncoded + "." + claimsEncoded
 	hash := sha256.Sum256([]byte(message))
-
-	// Sign with RSA-PSS
-	signature, err := rsa.SignPSS(rand.Reader, j.privateKey, sha256.New(), hash, &rsa.PSSOptions{
-		SaltLength: rsa.PSSSaltLengthAuto,
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	return signature, nil
+	return rsa.SignPKCS1v15(rand.Reader, j.privateKey, crypto.SHA256, hash[:])
 }
 
 // splitAuthHeader splits authorization header
@@ -298,20 +335,9 @@ func base64URLEncode(data []byte) string {
 	return encoded
 }
 
-// base64URLDecode decodes from base64 URL-safe format
+// base64URLDecode decodes from unpadded base64 URL-safe format
 func base64URLDecode(encoded string) ([]byte, error) {
-	// Add padding if needed
-	padding := 0
-	switch len(encoded) % 4 {
-	case 2:
-		padding = 2
-	case 3:
-		padding = 3
-	}
-	if padding > 0 {
-		encoded += string(make([]byte, padding))
-	}
-
+	encoded = strings.TrimRight(encoded, "=")
 	return base64.RawURLEncoding.DecodeString(encoded)
 }
 

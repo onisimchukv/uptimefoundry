@@ -539,4 +539,87 @@ func TestActuator_DryRunDefault_OverridesLiveTask(t *testing.T) {
 	if !result.DryRun {
 		t.Fatal("expected DryRunDefault to override task's DryRun=false")
 	}
+	if !strings.Contains(result.Output, "DRY_RUN") {
+		t.Fatalf("expected DRY_RUN output when DryRunDefault=true, got: %s", result.Output)
+	}
+}
+
+func TestHMACVerifier_TamperedParametersRejected(t *testing.T) {
+	key := []byte("super-secret-test-key-32-bytes!!")
+	task := SignedActionTask{
+		TaskID:     "task-params-001",
+		ActionType: "restart_service",
+		Target:     "nginx.service",
+		Parameters: map[string]string{"mode": "graceful"},
+		ApprovedBy: "operator@example.com",
+		IssuedAt:   time.Now().Add(-5 * time.Second),
+		ExpiresAt:  time.Now().Add(5 * time.Minute),
+	}
+	SignTaskHMAC(&task, key)
+	task.Parameters["mode"] = "force"
+
+	if err := NewHMACVerifier(key).Verify(task); err != ErrSignatureInvalid {
+		t.Fatalf("expected ErrSignatureInvalid when parameters tampered, got: %v", err)
+	}
+}
+
+func TestActuator_ReplayRejected(t *testing.T) {
+	key := []byte("integration-test-key-32-bytesss!")
+	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	var auditBuf bytes.Buffer
+
+	task := SignedActionTask{
+		TaskID:     "pipe-replay-001",
+		ActionType: "restart_service",
+		Target:     "nginx.service",
+		ApprovedBy: "sre@example.com",
+		IssuedAt:   time.Now().Add(-5 * time.Second),
+		ExpiresAt:  time.Now().Add(5 * time.Minute),
+		DryRun:     true,
+	}
+	SignTaskHMAC(&task, key)
+
+	act := NewActuator(
+		ActuatorConfig{AllowedActions: map[string]bool{"restart_service": true}},
+		NewHMACVerifier(key),
+		NewSystemExecutor(),
+		NewAuditLogger(&auditBuf),
+		logger,
+	)
+
+	if _, err := act.Handle(context.Background(), task); err != nil {
+		t.Fatalf("first execution should succeed: %v", err)
+	}
+	if _, err := act.Handle(context.Background(), task); err == nil || !strings.Contains(err.Error(), "already been processed") {
+		t.Fatalf("expected replay error on second execution, got: %v", err)
+	}
+}
+
+func TestFileAuditLogger_ResumesChain(t *testing.T) {
+	path := t.TempDir() + "/audit.jsonl"
+	l1, err := NewFileAuditLogger(path)
+	if err != nil {
+		t.Fatalf("open logger 1: %v", err)
+	}
+	rec1, err := l1.Log(SignedActionTask{TaskID: "t1", ActionType: "restart_service", Target: "nginx"}, "dry_run", "")
+	if err != nil {
+		_ = l1.Close()
+		t.Fatalf("log 1: %v", err)
+	}
+	if err := l1.Close(); err != nil {
+		t.Fatalf("close logger 1: %v", err)
+	}
+
+	l2, err := NewFileAuditLogger(path)
+	if err != nil {
+		t.Fatalf("open logger 2: %v", err)
+	}
+	defer l2.Close()
+	rec2, err := l2.Log(SignedActionTask{TaskID: "t2", ActionType: "restart_service", Target: "nginx"}, "dry_run", "")
+	if err != nil {
+		t.Fatalf("log 2: %v", err)
+	}
+	if rec2.Sequence != 2 || rec2.PrevRecordHash != rec1.RecordHash {
+		t.Fatalf("expected resumed sequence 2 linked to %s, got seq=%d prev=%s", rec1.RecordHash, rec2.Sequence, rec2.PrevRecordHash)
+	}
 }

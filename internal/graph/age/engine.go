@@ -27,6 +27,8 @@ var _ graph.GraphEngine = (*Engine)(nil)
 func New(pool *pgxpool.Pool, graphName string, logger *slog.Logger) *Engine {
 	if graphName == "" {
 		graphName = "opsfoundry_graph"
+	} else {
+		graphName = sanitizeCypherIdentifier(graphName)
 	}
 	return &Engine{
 		pool:      pool,
@@ -39,8 +41,10 @@ func (e *Engine) Name() string {
 	return "apache_age"
 }
 
-// sanitizeCypherString escapes single quotes and backslashes for safe embedding in openCypher string literals.
+// sanitizeCypherString escapes single quotes, backslashes, and dollar-quote delimiters
+// for safe embedding in PostgreSQL dollar-quoted openCypher string literals.
 func sanitizeCypherString(s string) string {
+	s = strings.ReplaceAll(s, "$$", "$ $")
 	s = strings.ReplaceAll(s, "\\", "\\\\")
 	return strings.ReplaceAll(s, "'", "\\'")
 }
@@ -202,6 +206,10 @@ func (e *Engine) fetchEntitiesFromRelational(ctx context.Context, resourceIDs []
 		resources = append(resources, &res)
 	}
 
+	if err := rows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("iterate resource rows: %w", err)
+	}
+
 	// 2. Fetch Interconnecting Relationships
 	queryRel := `
 		SELECT id, environment_id, source_resource_id, target_resource_id, relationship_type,
@@ -229,11 +237,25 @@ func (e *Engine) fetchEntitiesFromRelational(ctx context.Context, resourceIDs []
 		relationships = append(relationships, &rel)
 	}
 
+	if err := relRows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("iterate relationship rows: %w", err)
+	}
+
 	return resources, relationships, nil
 }
 
-// QueryCypher runs arbitrary read-only openCypher queries through Apache AGE.
+// QueryCypher runs read-only openCypher queries through Apache AGE.
 func (e *Engine) QueryCypher(ctx context.Context, cypher string) ([]map[string]any, error) {
+	if strings.Contains(cypher, "$$") {
+		return nil, fmt.Errorf("cypher query rejected: contains disallowed dollar-quote delimiter")
+	}
+	upper := strings.ToUpper(cypher)
+	for _, kw := range []string{"CREATE ", "DELETE ", "DETACH ", "MERGE ", "SET ", "REMOVE ", "DROP ", "CALL "} {
+		if strings.Contains(upper, kw) {
+			return nil, fmt.Errorf("cypher query rejected: read-only mode disallows %s", strings.TrimSpace(kw))
+		}
+	}
+
 	query := fmt.Sprintf(`
 		SELECT * FROM ag_catalog.cypher('%s', $$
 			%s

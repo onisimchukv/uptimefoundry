@@ -21,6 +21,7 @@ import (
 	k8sadapter "github.com/onisimchukv/uptimefoundry/internal/adapters/kubernetes"
 	dockeradapter "github.com/onisimchukv/uptimefoundry/internal/adapters/docker"
 	"github.com/onisimchukv/uptimefoundry/internal/agent/protocol"
+	"github.com/onisimchukv/uptimefoundry/internal/auth"
 	"github.com/onisimchukv/uptimefoundry/internal/config"
 	cpagent "github.com/onisimchukv/uptimefoundry/internal/controlplane/agent"
 	cphttp "github.com/onisimchukv/uptimefoundry/internal/controlplane/http"
@@ -274,7 +275,7 @@ func main() {
 		)
 	}
 
-	// Initialize JWT Manager for API Authentication
+	// Initialize JWT Manager & Auth Middleware
 	jwtManager, err := auth.NewJWTManager()
 	if err != nil {
 		logger.Error("failed to create JWT manager", slog.Any("error", err))
@@ -282,21 +283,9 @@ func main() {
 	}
 	logger.Info("initialized JWT manager")
 
-	// Initialize Auth Middleware
-	authMiddleware := http.NewAuthMiddleware(jwtManager, userRepo, logger)
-	logger.Info("initialized auth middleware")
-
-	// Initialize Error Handling Middleware
-	errorHandler := &ErrorHandlingMiddleware{logger: logger}
-
-	// Initialize Rate Limiter (100 requests per minute per IP)
-	rateLimiter := NewRateLimiter(100, time.Minute)
-
-	// Initialize Logging Middleware
-	loggingMiddleware := &LoggingMiddleware{logger: logger}
-
-	// Initialize Request Validation
-	requestValidator := &RequestValidation{logger: logger}
+	jwtAuthMiddleware := cphttp.NewJWTAuthMiddleware(jwtManager, userRepo, logger)
+	_ = jwtAuthMiddleware
+	logger.Info("initialized jwt auth middleware")
 
 	// Initialize Knowledge & Incident Repositories
 	var (
@@ -325,10 +314,16 @@ func main() {
 	evidenceCorrelator := correlator.NewCorrelator(resourceRepo, metricsProvider, logsProvider, graphRAGEngine, logger)
 	aiInvestigator := ai.NewInvestigator(cfg.AI, evidenceCorrelator, incidentRepo, incidentRepo, incidentRepo, logger)
 
+	// Resolve MCP auth token from environment rather than using the secret ref string as a literal token.
+	mcpAuthToken := os.Getenv("UPTIMEFOUNDRY_MCP_AUTH_TOKEN")
+	if mcpAuthToken == "" {
+		mcpAuthToken = cfg.Security.AuthToken
+	}
+
 	// Initialize MCP Server Gateway
 	mcpServer := mcpserver.NewServer(
 		mcpserver.Config{
-			AuthToken: cfg.MCP.Server.Transports.SSE.AuthTokenSecretRef,
+			AuthToken: mcpAuthToken,
 		},
 		resourceRepo,
 		incidentRepo,
@@ -706,10 +701,13 @@ func main() {
 		_ = json.NewEncoder(w).Encode(resp)
 	})
 
-	mux.HandleFunc("/api/v1/agents", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(agentIngestion.ActiveAgents())
-	})
+	// /api/v1/agents is mounted below using agentsHandler (when DB is connected) or active in-memory agents.
+	if agentRepo == nil {
+		mux.HandleFunc("/api/v1/agents", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(agentIngestion.ActiveAgents())
+		})
+	}
 
 	mux.HandleFunc("/api/v1/agents/tokens", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -949,9 +947,15 @@ func main() {
 			return
 		}
 
-		// Sign task with secret key
+		// Sign task with secret key (fail closed when remediation is explicitly enabled without a key)
 		signingKey := []byte(cfg.Security.Remediation.SecretKey)
 		if len(signingKey) == 0 {
+			if cfg.Security.Remediation.Enabled {
+				logger.Error("remediation signing key is not configured; refusing to sign task")
+				http.Error(w, `{"error":"remediation signing key not configured"}`, http.StatusInternalServerError)
+				return
+			}
+			logger.Warn("using development fallback signing key because security.remediation.secret_key is unset")
 			signingKey = []byte("uptimefoundry-actuator-dev-key")
 		}
 
@@ -1007,39 +1011,24 @@ func main() {
 		})
 	})
 
-	// Convenience Endpoints for Frontend Compatibility
-	// GET /metrics - Prometheus metrics (already exists at /metrics, just making it accessible)
-	if metricsProvider != nil {
-		mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
-			// Return Prometheus-formatted metrics
-			metrics, err := metricsProvider.QueryInstant(r.Context(), "", time.Now())
-			if err != nil {
-				http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusInternalServerError)
-				return
-			}
-			w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-			_, _ = w.Write([]byte(metrics))
-		})
-	}
-
-	// GET /logs - Convenience endpoint for log queries
+	// Convenience endpoint for log queries (/metrics is served by MetricsMiddleware)
 	if logsProvider != nil {
 		mux.HandleFunc("/logs", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 
 			limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-			if limit == 0 {
+			if limit <= 0 {
 				limit = 100
 			}
 
-			startTime := time.Now()
-			endTime := startTime.Add(-1 * time.Hour)
+			endTime := time.Now()
+			startTime := endTime.Add(-1 * time.Hour)
 
 			req := telemetry.LogQuery{
-				Query:     "{job=\"loki\"}",
-				StartTime: endTime,
-				EndTime:   startTime,
-				Limit:     limit,
+				Query: `{job="loki"}`,
+				Start: startTime,
+				End:   endTime,
+				Limit: limit,
 			}
 
 			result, err := logsProvider.QueryLogs(r.Context(), req)
@@ -1048,20 +1037,13 @@ func main() {
 				return
 			}
 
-			// Convert to frontend format
-			entries := make([]map[string]any, 0, len(result.Results))
-			for _, r := range result.Results {
-				for _, v := range r.Values {
-					var logData map[string]any
-					if err := json.Unmarshal([]byte(v[1]), &logData); err == nil {
-						entries = append(entries, map[string]any{
-							"timestamp": v[0],
-							"message":   v[1],
-							"level":     logData["level"],
-							"service":   logData["service"],
-						})
-					}
-				}
+			entries := make([]map[string]any, 0, len(result.Entries))
+			for _, e := range result.Entries {
+				entries = append(entries, map[string]any{
+					"timestamp": e.Timestamp.UTC().Format(time.RFC3339Nano),
+					"message":   e.Line,
+					"labels":    e.Labels,
+				})
 			}
 
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -1071,187 +1053,8 @@ func main() {
 		})
 	}
 
-	// Agent CRUD Endpoints
-	if agentRepo != nil {
-		mux.HandleFunc("/api/v1/agents", func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-
-			switch r.Method {
-			case http.MethodGet:
-				envID := r.URL.Query().Get("environment_id")
-				agentType := models.AgentType(r.URL.Query().Get("agent_type"))
-				status := models.AgentStatus(r.URL.Query().Get("status"))
-				tier := models.AgentTier(r.URL.Query().Get("tier"))
-				limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-				offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
-
-				filters := &models.AgentFilters{
-					EnvironmentID: envID,
-					AgentType:     agentType,
-					Status:        status,
-					Tier:          tier,
-					Limit:         limit,
-					Offset:        offset,
-				}
-
-				agents, err := agentRepo.ListAgents(r.Context(), filters)
-				if err != nil {
-					http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusInternalServerError)
-					return
-				}
-
-				var response []map[string]any
-				for _, agent := range agents {
-					response = append(response, map[string]any{
-						"agent_id":         agent.AgentID,
-						"environment_id":   agent.EnvironmentID,
-						"agent_type":       agent.AgentType,
-						"host_fingerprint": agent.HostFingerprint,
-						"tier":             agent.Tier,
-						"health_status":    agent.HealthStatus,
-						"capabilities":     agent.Capabilities,
-						"started_at":       agent.StartedAt.Format(time.RFC3339),
-						"last_heartbeat_at": agent.LastHeartbeatAt.Format(time.RFC3339),
-						"last_seen":        agent.LastSeen.Format(time.RFC3339),
-						"created_at":       agent.CreatedAt.Format(time.RFC3339),
-						"updated_at":       agent.UpdatedAt.Format(time.RFC3339),
-					})
-				}
-
-				_ = json.NewEncoder(w).Encode(response)
-
-			case http.MethodPost:
-				var req struct {
-					EnvironmentID   string                    `json:"environment_id"`
-					AgentType       models.AgentType          `json:"agent_type"`
-					HostFingerprint string                    `json:"host_fingerprint"`
-					Tier            models.AgentTier          `json:"tier"`
-					Capabilities    map[string]any            `json:"capabilities,omitempty"`
-				}
-				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-					http.Error(w, `{"error":"invalid request json"}`, http.StatusBadRequest)
-					return
-				}
-
-				if req.EnvironmentID == "" || req.AgentType == "" || req.HostFingerprint == "" {
-					http.Error(w, `{"error":"environment_id, agent_type, and host_fingerprint are required"}`, http.StatusBadRequest)
-					return
-				}
-
-				agent := &models.Agent{
-					EnvironmentID:   req.EnvironmentID,
-					AgentType:       req.AgentType,
-					HostFingerprint: req.HostFingerprint,
-					Tier:            req.Tier,
-					Capabilities:    req.Capabilities,
-					StartedAt:       time.Now(),
-					LastHeartbeatAt: time.Now(),
-					LastSeen:        time.Now(),
-					CreatedAt:       time.Now(),
-					UpdatedAt:       time.Now(),
-				}
-
-				if err := agentRepo.CreateAgent(r.Context(), agent); err != nil {
-					http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusInternalServerError)
-					return
-				}
-
-				_ = json.NewEncoder(w).Encode(agent)
-
-			default:
-				http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
-			}
-		})
-
-		mux.HandleFunc("/api/v1/agents/", func(w http.ResponseWriter, r *http.Request) {
-			agentID := r.URL.Path[len("/api/v1/agents/"):]
-
-			w.Header().Set("Content-Type", "application/json")
-
-			switch r.Method {
-			case http.MethodGet:
-				agent, err := agentRepo.GetAgent(r.Context(), agentID)
-				if err != nil {
-					http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusNotFound)
-					return
-				}
-
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"agent_id":         agent.AgentID,
-					"environment_id":   agent.EnvironmentID,
-					"agent_type":       agent.AgentType,
-					"host_fingerprint": agent.HostFingerprint,
-					"tier":             agent.Tier,
-					"health_status":    agent.HealthStatus,
-					"capabilities":     agent.Capabilities,
-					"started_at":       agent.StartedAt.Format(time.RFC3339),
-					"last_heartbeat_at": agent.LastHeartbeatAt.Format(time.RFC3339),
-					"last_seen":        agent.LastSeen.Format(time.RFC3339),
-					"created_at":       agent.CreatedAt.Format(time.RFC3339),
-					"updated_at":       agent.UpdatedAt.Format(time.RFC3339),
-				})
-
-			case http.MethodPatch:
-				var req struct {
-					Tier            models.AgentTier          `json:"tier,omitempty"`
-					HealthStatus    models.AgentStatus        `json:"health_status,omitempty"`
-					Capabilities    map[string]any            `json:"capabilities,omitempty"`
-					LastSeen        time.Time                 `json:"last_seen,omitempty"`
-					LastHeartbeatAt time.Time                 `json:"last_heartbeat_at,omitempty"`
-				}
-				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-					http.Error(w, `{"error":"invalid request json"}`, http.StatusBadRequest)
-					return
-				}
-
-				agent, err := agentRepo.GetAgent(r.Context(), agentID)
-				if err != nil {
-					http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusNotFound)
-					return
-				}
-
-				if req.Tier != "" {
-					agent.Tier = req.Tier
-				}
-				if req.HealthStatus != "" {
-					agent.HealthStatus = req.HealthStatus
-				}
-				if req.Capabilities != nil {
-					agent.Capabilities = req.Capabilities
-				}
-				if !req.LastSeen.IsZero() {
-					agent.LastSeen = req.LastSeen
-				}
-				if !req.LastHeartbeatAt.IsZero() {
-					agent.LastHeartbeatAt = req.LastHeartbeatAt
-				}
-				agent.UpdatedAt = time.Now()
-
-				if err := agentRepo.UpdateAgent(r.Context(), agent); err != nil {
-					http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusInternalServerError)
-					return
-				}
-
-				_ = json.NewEncoder(w).Encode(agent)
-
-			case http.MethodDelete:
-				if err := agentRepo.DeleteAgent(r.Context(), agentID); err != nil {
-					http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusInternalServerError)
-					return
-				}
-
-				_ = json.NewEncoder(w).Encode(map[string]any{"status": "deleted", "agent_id": agentID})
-
-			default:
-				http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
-			}
-		})
-	}
-
-	// MCP Gateway Endpoints (Milestone M7)
-	mux.HandleFunc("/mcp/rpc", mcpServer.HandleHTTPRPC)
-	mux.HandleFunc("/mcp/message", mcpServer.HandleHTTPRPC)
-	mux.HandleFunc("/mcp/sse", mcpServer.HandleSSE)
+	// MCP Gateway Endpoints (Milestone M7) — route through mcpServer.HTTPHandler() so MCP auth middleware is always enforced.
+	mux.Handle("/mcp/", http.StripPrefix("/mcp", mcpServer.HTTPHandler()))
 
 	// Launch dedicated MCP SSE listener if configured on a separate port
 	if cfg.MCP.Server.Enabled && cfg.MCP.Server.Transports.SSE.Enabled && cfg.MCP.Server.Transports.SSE.Port > 0 {
@@ -1267,12 +1070,14 @@ func main() {
 	// Initialize users handler with user repository and mount it on the main mux
 	if userRepo != nil {
 		usersHandler := cphttp.NewUsersHandler(userRepo)
+		mux.Handle("/api/v1/users", usersHandler)
 		mux.Handle("/api/v1/users/", usersHandler)
 	}
 
 	// Initialize agents handler with agent repository and mount it on the main mux
 	if agentRepo != nil {
 		agentsHandler := cphttp.NewAgentsHandler(agentRepo)
+		mux.Handle("/api/v1/agents", agentsHandler)
 		mux.Handle("/api/v1/agents/", agentsHandler)
 	}
 
@@ -1299,16 +1104,28 @@ func main() {
 	}
 
 	server := &http.Server{
-		Addr:         cfg.Server.ListenAddress,
-		Handler:      metricsCollector.MetricsMiddleware(cphttp.AuthMiddleware(cfg.Security.AuthToken, userRepo, logger, mux)),
-		ReadTimeout:  10 * time.Second,
-		WriteTimeout: 30 * time.Second,
+		Addr:              cfg.Server.ListenAddress,
+		Handler:           metricsCollector.MetricsMiddleware(cphttp.AuthMiddleware(cfg.Security.AuthToken, logger, mux)),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      30 * time.Second,
 	}
 
 	stopChan := make(chan os.Signal, 1)
 	signal.Notify(stopChan, os.Interrupt, syscall.SIGTERM)
 
 	go func() {
+		if cfg.Server.TLS.Enabled {
+			logger.Info("https server listening (TLS enabled)",
+				slog.String("addr", cfg.Server.ListenAddress),
+				slog.String("cert_file", cfg.Server.TLS.CertFile),
+			)
+			if err := server.ListenAndServeTLS(cfg.Server.TLS.CertFile, cfg.Server.TLS.KeyFile); err != nil && err != http.ErrServerClosed {
+				logger.Error("https server failed", slog.Any("error", err))
+				os.Exit(1)
+			}
+			return
+		}
 		logger.Info("http server listening", slog.String("addr", cfg.Server.ListenAddress))
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			logger.Error("http server failed", slog.Any("error", err))

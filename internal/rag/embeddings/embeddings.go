@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"time"
@@ -134,12 +135,16 @@ func (h *HTTPProvider) Embed(ctx context.Context, text string) ([]float32, error
 		return nil, fmt.Errorf("embedding endpoint returned status %d", resp.StatusCode)
 	}
 
+	bodyBytes, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("read embedding response: %w", err)
+	}
+
 	// TEI returns a 1D float array or a 2D array if wrapped in array
 	var raw []float32
-	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
-		// Try array of arrays
+	if err := json.Unmarshal(bodyBytes, &raw); err != nil {
 		var batch [][]float32
-		if err2 := json.NewDecoder(resp.Body).Decode(&batch); err2 == nil && len(batch) > 0 {
+		if err2 := json.Unmarshal(bodyBytes, &batch); err2 == nil && len(batch) > 0 {
 			raw = batch[0]
 		} else {
 			return nil, fmt.Errorf("decode embedding response: %w", err)

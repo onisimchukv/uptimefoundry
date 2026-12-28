@@ -64,23 +64,36 @@ type DiscoveryRepository interface {
 	ListRuns(ctx context.Context, envID string, limit, offset int) ([]*models.DiscoveryRun, error)
 }
 
+// AgentRepository manages enrolled agents and their topology queries.
+type AgentRepository interface {
+	GetAgent(ctx context.Context, agentID string) (*models.Agent, error)
+	ListAgents(ctx context.Context, filters *models.AgentFilters) ([]*models.Agent, error)
+	GetAgentCount(ctx context.Context) (int64, error)
+	CreateAgent(ctx context.Context, agent *models.Agent) error
+	UpdateAgent(ctx context.Context, agent *models.Agent) error
+	DeleteAgent(ctx context.Context, agentID string) error
+	GetAgentTopology(ctx context.Context, agentID string) (*models.AgentTopology, error)
+	ListAgentsByCluster(ctx context.Context, clusterID string) ([]*models.Agent, error)
+	CalculateBlastRadius(ctx context.Context, agentID string) (*models.BlastRadiusResult, error)
+}
+
 // UserRepository manages user authentication and access control.
 type UserRepository interface {
 	// User CRUD operations
-	Create(email, password, role string) (*models.User, error)
-	Get() ([]*models.User, error)
-	GetUserByID(id string) (*models.User, error)
-	GetUserByEmail(email string) (*models.User, error)
-	
+	Create(ctx context.Context, email, password, role string) (*models.User, error)
+	Get(ctx context.Context) ([]*models.User, error)
+	GetUserByID(ctx context.Context, id string) (*models.User, error)
+	GetUserByEmail(ctx context.Context, email string) (*models.User, error)
+
 	// Authentication
-	Authenticate(email, password string) (*models.User, error)
-	UpdateAuthToken(userID string, token string) error
-	
+	Authenticate(ctx context.Context, email, password string) (*models.User, error)
+	UpdateAuthToken(ctx context.Context, userID string, token string) error
+
 	// User management
-	UpdateUserPassword(id, newPassword string) error
-	DeleteUser(id string) error
-	
+	UpdateUserPassword(ctx context.Context, id, newPassword string) error
+	DeleteUser(ctx context.Context, id string) error
+
 	// Auth token management
-	GetAuthToken() (string, error)
+	GetAuthToken(ctx context.Context) (string, error)
 }
 

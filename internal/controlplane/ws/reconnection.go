@@ -5,13 +5,17 @@ package ws
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"math"
 	"math/rand"
+	"reflect"
 	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/onisimchukv/uptimefoundry/internal/auth"
+	"github.com/onisimchukv/uptimefoundry/internal/core/ports"
 )
 
 // ReconnectionManager handles WebSocket reconnection with exponential backoff
@@ -91,16 +95,14 @@ func (rm *ReconnectionManager) Reconnect(url string) bool {
 
 // calculateBackoff calculates exponential backoff with jitter
 func (rm *ReconnectionManager) calculateBackoff() time.Duration {
-	exponential := math.Min(rm.initialDelay*time.Pow(2, float64(rm.retryCount-1)), rm.maxDelay)
-	jitter := exponential * rm.jitterFactor * rand.Float64()
-	return exponential - jitter
+	exp := float64(rm.initialDelay) * math.Pow(2, float64(rm.retryCount-1))
+	capped := math.Min(exp, float64(rm.maxDelay))
+	jitter := capped * rm.jitterFactor * rand.Float64()
+	return time.Duration(capped - jitter)
 }
 
 // attemptConnect attempts to establish a connection
 func (rm *ReconnectionManager) attemptConnect(url string) {
-	rm.mu.Lock()
-	defer rm.mu.Unlock()
-
 	conn, err := rm.Connect(url)
 	if err != nil {
 		rm.logger.Error("Reconnection failed", slog.Any("error", err))
@@ -108,10 +110,15 @@ func (rm *ReconnectionManager) attemptConnect(url string) {
 		return
 	}
 
+	rm.mu.Lock()
 	rm.conn = conn
 	rm.retryCount = 0
+	select {
+	case rm.reconnectChan <- struct{}{}:
+	default:
+	}
+	rm.mu.Unlock()
 	rm.logger.Info("Reconnection successful")
-	close(rm.reconnectChan)
 }
 
 // OnReconnect sets a callback for when reconnection succeeds
@@ -241,14 +248,24 @@ func (rd *ReliableDelivery) Start(ctx context.Context) {
 
 // processQueue processes the message queue
 func (rd *ReliableDelivery) processQueue(ctx context.Context) {
-	rd.queue.mu.RLock()
-	defer rd.queue.mu.RUnlock()
-
+	rd.queue.mu.Lock()
+	snapshot := make(map[string][]Message, len(rd.queue.channels))
 	for eventType, messages := range rd.queue.channels {
+		cp := make([]Message, len(messages))
+		copy(cp, messages)
+		snapshot[eventType] = cp
+	}
+	rd.queue.mu.Unlock()
+
+	for eventType, messages := range snapshot {
 		for _, msg := range messages {
+			if ctx.Err() != nil {
+				return
+			}
 			if rd.deliverWithRetry(ctx, eventType, msg) {
-				// Message delivered successfully, remove from queue
-				rd.queue.channels[eventType] = removeMessage(eventType, msg)
+				rd.queue.mu.Lock()
+				rd.queue.channels[eventType] = removeMessage(rd.queue.channels[eventType], msg)
+				rd.queue.mu.Unlock()
 			}
 		}
 	}
@@ -275,33 +292,22 @@ func (rd *ReliableDelivery) deliverWithRetry(ctx context.Context, eventType stri
 
 // deliverMessage delivers a message to subscribers
 func (rd *ReliableDelivery) deliverMessage(eventType string, msg Message) bool {
+	if rd.broadcast == nil || rd.broadcast.server == nil {
+		return false
+	}
 	payload, _ := json.Marshal(msg)
-	rd.broadcast.broadcastToSubscribers(eventType, payload)
+	rd.broadcast.server.broadcastToSubscribers(eventType, payload)
 	return true
 }
 
 // removeMessage removes a message from a slice
 func removeMessage(slice []Message, msg Message) []Message {
 	for i, m := range slice {
-		if m.Type == msg.Type && equalPayload(m.Payload, msg.Payload) {
+		if m.Type == msg.Type && reflect.DeepEqual(m.Payload, msg.Payload) {
 			return append(slice[:i], slice[i+1:]...)
 		}
 	}
 	return slice
-}
-
-// equalPayload compares two payloads
-func equalPayload(p1, p2 map[string]interface{}) bool {
-	if len(p1) != len(p2) {
-		return false
-	}
-	for k, v1 := range p1 {
-		v2, ok := p2[k]
-		if !ok || v1 != v2 {
-			return false
-		}
-	}
-	return true
 }
 
 // ============================================================================
@@ -375,14 +381,20 @@ func (cm *ConnectionHealthMonitor) UpdateHealth(connID string) ConnectionHealth 
 	}
 
 	health := cm.evaluateHealth(conn)
-	cm.healthChan <- health
+	select {
+	case cm.healthChan <- health:
+	default:
+	}
 	return health
 }
 
 // evaluateHealth evaluates the health status of a connection
 func (cm *ConnectionHealthMonitor) evaluateHealth(conn *Connection) ConnectionHealth {
 	now := time.Now()
-	idleTime := now.Sub(conn.LastActivity)
+	conn.mu.RLock()
+	lastActivity := conn.LastActivity
+	conn.mu.RUnlock()
+	idleTime := now.Sub(lastActivity)
 
 	var health ConnectionHealthStatus
 	var reason string
@@ -400,10 +412,29 @@ func (cm *ConnectionHealthMonitor) evaluateHealth(conn *Connection) ConnectionHe
 
 	return ConnectionHealth{
 		ConnectionID: conn.ID,
-		LastActivity: conn.LastActivity,
+		LastActivity: lastActivity,
 		Health:       health,
 		Reason:       reason,
 		Timestamp:    now,
+	}
+}
+
+// Start periodically evaluates health for all tracked connections until ctx is canceled.
+func (cm *ConnectionHealthMonitor) Start(ctx context.Context) {
+	interval := cm.threshold
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			cm.GetHealthReport()
+		}
 	}
 }
 
@@ -412,9 +443,9 @@ func (cm *ConnectionHealthMonitor) GetHealthReport() map[string]ConnectionHealth
 	cm.mu.RLock()
 	defer cm.mu.RUnlock()
 
-	report := make(map[string]ConnectionHealth)
+	report := make(map[string]ConnectionHealth, len(cm.connections))
 	for connID, conn := range cm.connections {
-		report[connID] = cm.UpdateHealth(connID)
+		report[connID] = cm.evaluateHealth(conn)
 	}
 	return report
 }
@@ -425,20 +456,25 @@ func (cm *ConnectionHealthMonitor) GetHealthReport() map[string]ConnectionHealth
 
 // WebSocketAuth handles WebSocket authentication
 type WebSocketAuth struct {
-	authMiddleware *AuthMiddleware
-	logger         *slog.Logger
+	jwtManager *auth.JWTManager
+	userRepo   ports.UserRepository
+	logger     *slog.Logger
 }
 
 // NewWebSocketAuth creates a new WebSocket auth handler
-func NewWebSocketAuth(authMiddleware *AuthMiddleware, logger *slog.Logger) *WebSocketAuth {
+func NewWebSocketAuth(jwtManager *auth.JWTManager, userRepo ports.UserRepository, logger *slog.Logger) *WebSocketAuth {
 	return &WebSocketAuth{
-		authMiddleware: authMiddleware,
-		logger:         logger,
+		jwtManager: jwtManager,
+		userRepo:   userRepo,
+		logger:     logger,
 	}
 }
 
 // Authenticate authenticates a WebSocket connection
 func (wsa *WebSocketAuth) Authenticate(headers map[string]string) (*AuthResult, error) {
+	if wsa.jwtManager == nil || wsa.userRepo == nil {
+		return nil, errors.New("websocket authentication not configured")
+	}
 	authHeader := headers["Authorization"]
 	if authHeader == "" {
 		return nil, errors.New("missing authorization header")
@@ -449,13 +485,13 @@ func (wsa *WebSocketAuth) Authenticate(headers map[string]string) (*AuthResult, 
 		return nil, err
 	}
 
-	claims, err := wsa.authMiddleware.jwtManager.ValidateToken(token)
+	claims, err := wsa.jwtManager.ValidateToken(token)
 	if err != nil {
 		return nil, err
 	}
 
 	// Verify user exists
-	user, err := wsa.authMiddleware.userRepo.GetUserByID(r.Context(), claims.UserID)
+	user, err := wsa.userRepo.GetUserByID(context.Background(), claims.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -467,7 +503,7 @@ func (wsa *WebSocketAuth) Authenticate(headers map[string]string) (*AuthResult, 
 	return &AuthResult{
 		UserID:    claims.UserID,
 		UserEmail: user.Email,
-		Role:      user.Role,
+		Role:      string(user.Role),
 	}, nil
 }
 

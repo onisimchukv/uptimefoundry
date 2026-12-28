@@ -18,7 +18,7 @@ type AgentResponse struct {
 	EnvironmentID   string                    `json:"environment_id"`
 	AgentType       models.AgentType          `json:"agent_type"`
 	HostFingerprint string                    `json:"host_fingerprint"`
-	Tier            models.AgentTier          `json:"tier"`
+	Tier            int            `json:"tier"`
 	HealthStatus    models.AgentStatus        `json:"health_status"`
 	Capabilities    map[string]any            `json:"capabilities,omitempty"`
 	StartedAt       time.Time                 `json:"started_at"`
@@ -33,7 +33,7 @@ type AgentCreateRequest struct {
 	EnvironmentID   string                    `json:"environment_id"`
 	AgentType       models.AgentType          `json:"agent_type"`
 	HostFingerprint string                    `json:"host_fingerprint"`
-	Tier            models.AgentTier          `json:"tier"`
+	Tier            int            `json:"tier"`
 	Capabilities    map[string]any            `json:"capabilities,omitempty"`
 }
 
@@ -42,7 +42,7 @@ type AgentFilters struct {
 	EnvironmentID string
 	AgentType     models.AgentType
 	Status        models.AgentStatus
-	Tier          models.AgentTier
+	Tier          int
 	Limit         int
 	Offset        int
 }
@@ -95,7 +95,7 @@ func (h *agentsHandler) listAgents(w http.ResponseWriter, r *http.Request) {
 	envID := r.URL.Query().Get("environment_id")
 	agentType := models.AgentType(r.URL.Query().Get("agent_type"))
 	status := models.AgentStatus(r.URL.Query().Get("status"))
-	tier := models.AgentTier(r.URL.Query().Get("tier"))
+	tier, _ := strconv.Atoi(r.URL.Query().Get("tier"))
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 
@@ -197,7 +197,7 @@ func (h *agentsHandler) getAgent(w http.ResponseWriter, r *http.Request, agentID
 
 func (h *agentsHandler) updateAgent(w http.ResponseWriter, r *http.Request, agentID string) {
 	var req struct {
-		Tier            models.AgentTier          `json:"tier,omitempty"`
+		Tier            int                `json:"tier,omitempty"`
 		HealthStatus    models.AgentStatus        `json:"health_status,omitempty"`
 		Capabilities    map[string]any            `json:"capabilities,omitempty"`
 		LastSeen        time.Time                 `json:"last_seen,omitempty"`
@@ -215,7 +215,7 @@ func (h *agentsHandler) updateAgent(w http.ResponseWriter, r *http.Request, agen
 		return
 	}
 
-	if req.Tier != "" {
+	if req.Tier != 0 {
 		agent.Tier = req.Tier
 	}
 	if req.HealthStatus != "" {

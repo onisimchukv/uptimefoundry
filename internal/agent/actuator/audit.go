@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -64,12 +65,36 @@ func NewAuditLogger(w io.Writer) *AuditLogger {
 }
 
 // NewFileAuditLogger creates an audit logger that appends to a local log file.
+// If the file already contains records, the sequence number and hash chain tip are restored.
 func NewFileAuditLogger(path string) (*AuditLogger, error) {
+	lastHash := "GENESIS_ROOT_00000000000000000000000000000000000000000000000000000000"
+	var sequence uint64
+
+	if existing, err := os.ReadFile(path); err == nil && len(existing) > 0 {
+		lines := strings.Split(strings.TrimSpace(string(existing)), "\n")
+		for i := len(lines) - 1; i >= 0; i-- {
+			line := strings.TrimSpace(lines[i])
+			if line == "" {
+				continue
+			}
+			var rec AuditRecord
+			if err := json.Unmarshal([]byte(line), &rec); err == nil && rec.RecordHash != "" {
+				lastHash = rec.RecordHash
+				sequence = rec.Sequence
+				break
+			}
+		}
+	}
+
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
 		return nil, fmt.Errorf("open audit log file: %w", err)
 	}
-	return NewAuditLogger(file), nil
+	return &AuditLogger{
+		writer:   file,
+		lastHash: lastHash,
+		sequence: sequence,
+	}, nil
 }
 
 // Log records an actuator action outcome into the tamper-evident log.
@@ -102,6 +127,9 @@ func (l *AuditLogger) Log(task SignedActionTask, outcome string, errMsg string) 
 	if _, err := fmt.Fprintf(l.writer, "%s\n", string(bytes)); err != nil {
 		return rec, fmt.Errorf("write audit record: %w", err)
 	}
+	if f, ok := l.writer.(*os.File); ok {
+		_ = f.Sync()
+	}
 
 	return rec, nil
 }
@@ -111,4 +139,14 @@ func (l *AuditLogger) LastHash() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.lastHash
+}
+
+// Close closes the underlying writer if it implements io.Closer (e.g., *os.File).
+func (l *AuditLogger) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if c, ok := l.writer.(io.Closer); ok {
+		return c.Close()
+	}
+	return nil
 }

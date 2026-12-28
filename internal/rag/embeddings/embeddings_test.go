@@ -5,6 +5,8 @@ package embeddings
 import (
 	"context"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -53,4 +55,38 @@ func TestMockProvider_Batch(t *testing.T) {
 	if len(batch) != 3 {
 		t.Fatalf("expected 3 embeddings, got %d", len(batch))
 	}
+}
+
+func TestHTTPProvider_Decodes1DAnd2DResponses(t *testing.T) {
+	t.Run("2D", func(t *testing.T) {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[[0.1,0.2,0.3]]`))
+		}))
+		defer ts.Close()
+
+		vec, err := NewHTTPProvider(ts.URL, 3).Embed(context.Background(), "hello")
+		if err != nil {
+			t.Fatalf("expected 2D TEI response to decode, got error: %v", err)
+		}
+		if len(vec) != 3 || math.Abs(float64(vec[1]-0.2)) > 1e-6 {
+			t.Fatalf("unexpected decoded vector: %v", vec)
+		}
+	})
+
+	t.Run("1D", func(t *testing.T) {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[0.4,0.5,0.6]`))
+		}))
+		defer ts.Close()
+
+		vec, err := NewHTTPProvider(ts.URL, 3).Embed(context.Background(), "hello")
+		if err != nil {
+			t.Fatalf("expected 1D response to decode, got error: %v", err)
+		}
+		if len(vec) != 3 || math.Abs(float64(vec[2]-0.6)) > 1e-6 {
+			t.Fatalf("unexpected decoded vector: %v", vec)
+		}
+	})
 }
