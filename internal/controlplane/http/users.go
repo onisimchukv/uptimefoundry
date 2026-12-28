@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/onisimchukv/uptimefoundry/internal/auth"
 	"github.com/onisimchukv/uptimefoundry/internal/core/ports"
 )
 
@@ -38,8 +39,14 @@ type AuthenticateRequest struct {
 
 // LoginResponse represents a successful login response
 type LoginResponse struct {
-	User      UserResponse `json:"user"`
-	TokenExpiry time.Time `json:"token_expiry"`
+	User         UserResponse `json:"user"`
+	RefreshToken string       `json:"refresh_token,omitempty"`
+	TokenExpiry  time.Time    `json:"token_expiry"`
+}
+
+// RefreshRequest represents a request to rotate a refresh token.
+type RefreshRequest struct {
+	RefreshToken string `json:"refresh_token"`
 }
 
 // ErrorResponse represents an error response
@@ -49,17 +56,24 @@ type ErrorResponse struct {
 
 // usersHandler handles user-related HTTP requests
 type usersHandler struct {
-	userRepo ports.UserRepository
+	userRepo   ports.UserRepository
+	jwtManager *auth.JWTManager
 }
 
 // NewUsersHandler creates a new users handler
 func NewUsersHandler(userRepo ports.UserRepository) http.Handler {
-	handler := &usersHandler{userRepo: userRepo}
+	return NewUsersHandlerWithJWT(userRepo, nil)
+}
+
+// NewUsersHandlerWithJWT creates a users handler that issues RS256 JWTs and rotating refresh tokens.
+func NewUsersHandlerWithJWT(userRepo ports.UserRepository, jwtManager *auth.JWTManager) http.Handler {
+	handler := &usersHandler{userRepo: userRepo, jwtManager: jwtManager}
 	mux := http.NewServeMux()
-	
+
 	mux.HandleFunc("/api/v1/users", handler.handleUsers)
 	mux.HandleFunc("/api/v1/users/auth", handler.handleAuth)
-	
+	mux.HandleFunc("/api/v1/users/refresh", handler.handleRefresh)
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mux.ServeHTTP(w, r)
 	})
@@ -158,7 +172,33 @@ func (h *usersHandler) authenticate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Generate a new auth token
+	// Issue real RS256 JWT + rotating refresh token when JWTManager is wired
+	if h.jwtManager != nil {
+		pair, err := h.jwtManager.GenerateTokenContext(r.Context(), user.ID, string(user.Role), h.jwtManager.AccessTTL())
+		if err != nil {
+			h.sendError(w, "failed to generate jwt token", http.StatusInternalServerError)
+			return
+		}
+		response := LoginResponse{
+			User: UserResponse{
+				ID:          user.ID,
+				Email:       user.Email,
+				Role:        string(user.Role),
+				CreatedAt:   user.CreatedAt,
+				UpdatedAt:   user.UpdatedAt,
+				AuthToken:   pair.Token,
+				TokenExpiry: pair.ExpiresAt,
+			},
+			RefreshToken: pair.RefreshToken,
+			TokenExpiry:  pair.ExpiresAt,
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(response)
+		return
+	}
+
+	// Fallback opaque token when JWTManager is not configured
 	token, err := generateAuthToken()
 	if err != nil {
 		h.sendError(w, "failed to generate token", http.StatusInternalServerError)
@@ -186,7 +226,37 @@ func (h *usersHandler) authenticate(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(response)
+	_ = json.NewEncoder(w).Encode(response)
+}
+
+func (h *usersHandler) handleRefresh(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		h.sendError(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if h.jwtManager == nil {
+		h.sendError(w, "jwt refresh unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	var req RefreshRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.RefreshToken == "" {
+		h.sendError(w, "refresh_token is required", http.StatusBadRequest)
+		return
+	}
+	pair, err := h.jwtManager.RefreshTokenContext(r.Context(), req.RefreshToken)
+	if err != nil {
+		h.sendError(w, "invalid or expired refresh token", http.StatusUnauthorized)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"auth_token":    pair.Token,
+		"refresh_token": pair.RefreshToken,
+		"token_expiry":  pair.ExpiresAt,
+		"user_id":       pair.UserID,
+		"role":          pair.Role,
+	})
 }
 
 func (h *usersHandler) getAuthToken(w http.ResponseWriter, r *http.Request) {

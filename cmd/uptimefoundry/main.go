@@ -275,17 +275,37 @@ func main() {
 		)
 	}
 
-	// Initialize JWT Manager & Auth Middleware
-	jwtManager, err := auth.NewJWTManager()
-	if err != nil {
-		logger.Error("failed to create JWT manager", slog.Any("error", err))
-		os.Exit(1)
+	// Initialize JWT Manager (persistent RSA key file when configured, ephemeral key otherwise)
+	var jwtManager *auth.JWTManager
+	if cfg.Security.JWT.PrivateKeyPath != "" {
+		jwtManager, err = auth.NewJWTManagerWithKeyFile(cfg.Security.JWT.PrivateKeyPath)
+		if err != nil {
+			logger.Error("failed to initialize persistent JWT manager",
+				slog.String("key_path", cfg.Security.JWT.PrivateKeyPath),
+				slog.Any("error", err),
+			)
+			os.Exit(1)
+		}
+		logger.Info("initialized persistent JWT manager", slog.String("key_path", cfg.Security.JWT.PrivateKeyPath))
+	} else {
+		jwtManager, err = auth.NewJWTManager()
+		if err != nil {
+			logger.Error("failed to create JWT manager", slog.Any("error", err))
+			os.Exit(1)
+		}
+		logger.Warn("using ephemeral RSA key for JWT signing; set security.jwt.private_key_path or UPTIMEFOUNDRY_JWT_PRIVATE_KEY_PATH for persistence")
 	}
-	logger.Info("initialized JWT manager")
+	jwtManager.SetTokenTTLs(cfg.Security.JWT.AccessTokenTTL, cfg.Security.JWT.RefreshTokenTTL)
+
+	// Persist hashed refresh tokens in PostgreSQL when connected
+	if db != nil {
+		jwtManager.SetRefreshTokenStore(postgres.NewRefreshTokenRepository(db.Pool))
+		logger.Info("enabled persistent postgres refresh token store")
+	}
 
 	jwtAuthMiddleware := cphttp.NewJWTAuthMiddleware(jwtManager, userRepo, logger)
-	_ = jwtAuthMiddleware
-	logger.Info("initialized jwt auth middleware")
+	jwtAuthMiddleware.SetStaticToken(cfg.Security.AuthToken)
+	logger.Info("initialized unified jwt/token auth middleware")
 
 	// Initialize Knowledge & Incident Repositories
 	var (
@@ -1067,9 +1087,9 @@ func main() {
 		}()
 	}
 
-	// Initialize users handler with user repository and mount it on the main mux
+	// Initialize users handler with real RS256 JWT issuance and rotating refresh tokens
 	if userRepo != nil {
-		usersHandler := cphttp.NewUsersHandler(userRepo)
+		usersHandler := cphttp.NewUsersHandlerWithJWT(userRepo, jwtManager)
 		mux.Handle("/api/v1/users", usersHandler)
 		mux.Handle("/api/v1/users/", usersHandler)
 	}
@@ -1081,21 +1101,58 @@ func main() {
 		mux.Handle("/api/v1/agents/", agentsHandler)
 	}
 
-	// Initialize WebSocket server for real-time updates
-	if cfg.WebSocket.Enabled {
-		wsServer = ws.NewServer(
-			ws.Config{
-				Enabled:   true,
-				Host:      "127.0.0.1",
-				Port:      cfg.WebSocket.Port,
-				Heartbeat: cfg.WebSocket.Heartbeat,
-			},
-			topologyService,
-			agentRepo,
-			relationshipRepo,
-			incidentRepo,
-			logger,
-		)
+	// Always initialize WebSocket server and mount /ws on the main control-plane mux (same origin/TLS/port).
+	wsServer = ws.NewServer(
+		ws.Config{
+			Enabled:   cfg.WebSocket.Enabled,
+			Host:      "127.0.0.1",
+			Port:      cfg.WebSocket.Port,
+			Heartbeat: cfg.WebSocket.Heartbeat,
+		},
+		topologyService,
+		agentRepo,
+		relationshipRepo,
+		incidentRepo,
+		logger,
+	)
+	wsServer.SetAllowedOrigins(cfg.WebSocket.AllowedOrigins)
+	if userRepo != nil {
+		wsServer.SetAuth(ws.NewWebSocketAuth(jwtManager, userRepo, logger))
+	}
+	wsServer.StartBackground(ctx)
+	mux.HandleFunc("/ws", wsServer.HandleWS)
+
+	// Issue short-lived single-use ticket for browser WebSocket authentication (POST /api/v1/ws/ticket)
+	mux.HandleFunc("/api/v1/ws/ticket", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != http.MethodPost {
+			http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+			return
+		}
+		res := ws.AuthResult{
+			UserID: "anonymous",
+			Role:   string(models.RoleViewer),
+		}
+		if claims, ok := r.Context().Value(cphttp.ClaimsContextKey).(*auth.JWTClaims); ok && claims != nil {
+			res.UserID = claims.UserID
+			res.Role = claims.Role
+		}
+		if u, ok := r.Context().Value(cphttp.UserContextKey).(*models.User); ok && u != nil {
+			res.UserEmail = u.Email
+		}
+		ticket, expiresAt, err := wsServer.TicketStore().Issue(res, ws.DefaultTicketTTL)
+		if err != nil {
+			http.Error(w, `{"error":"failed to issue websocket ticket"}`, http.StatusInternalServerError)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ticket":     ticket,
+			"expires_at": expiresAt.UTC().Format(time.RFC3339),
+		})
+	})
+
+	// Optionally launch dedicated WebSocket listener on a separate port if enabled in config
+	if cfg.WebSocket.Enabled && cfg.WebSocket.Port > 0 {
 		go func() {
 			if err := wsServer.Start(ctx); err != nil && err != http.ErrServerClosed {
 				logger.Error("WebSocket server error", slog.Any("error", err))
@@ -1103,9 +1160,29 @@ func main() {
 		}()
 	}
 
+	// Build unified AuthN handler:
+	// - /ws self-authenticates via ?ticket= or Bearer JWT inside wsServer.HandleWS
+	// - /api/v1/agent/{enroll,message} use agent enrollment tokens / mTLS (not operator JWT)
+	// - /mcp/ enforces mcpServer's own auth middleware
+	// - All other routes enforce JWT + optional static token when userRepo or authToken is configured
+	var authHandler http.Handler = mux
+	if userRepo != nil || cfg.Security.AuthToken != "" {
+		protected := jwtAuthMiddleware.Middleware(mux)
+		authHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			path := r.URL.Path
+			if path == "/ws" || path == "/api/v1/agent/enroll" || path == "/api/v1/agent/message" || len(path) >= 5 && path[:5] == "/mcp/" {
+				mux.ServeHTTP(w, r)
+				return
+			}
+			protected.ServeHTTP(w, r)
+		})
+	} else {
+		logger.Warn("control plane api authentication is disabled; configure database users or security.auth_token / UPTIMEFOUNDRY_AUTH_TOKEN in production")
+	}
+
 	server := &http.Server{
 		Addr:              cfg.Server.ListenAddress,
-		Handler:           metricsCollector.MetricsMiddleware(cphttp.AuthMiddleware(cfg.Security.AuthToken, logger, mux)),
+		Handler:           metricsCollector.MetricsMiddleware(authHandler),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -1138,8 +1215,10 @@ func main() {
 
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer shutdownCancel()
-	defer shutdownCancel()
 
+	if err := wsServer.Stop(shutdownCtx); err != nil {
+		logger.Warn("websocket server shutdown error", slog.Any("error", err))
+	}
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		logger.Error("server shutdown failed", slog.Any("error", err))
 	} else {

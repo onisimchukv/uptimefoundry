@@ -60,9 +60,12 @@ type Server struct {
 	relRepo      *postgres.RelationshipRepository
 	incidentRepo *postgres.IncidentRepo
 	logger       *slog.Logger
-	upgrader     websocket.Upgrader
-	httpServer   *http.Server
-	serverMu     sync.Mutex
+	upgrader       websocket.Upgrader
+	allowedOrigins map[string]bool
+	originsMu      sync.RWMutex
+	tickets        *TicketStore
+	httpServer     *http.Server
+	serverMu       sync.Mutex
 
 	// Real-time components
 	broadcastManager  *BroadcastManager
@@ -99,29 +102,67 @@ func NewServer(
 		relRepo:      relRepo,
 		incidentRepo: incidentRepo,
 		logger:       logger,
-		upgrader: websocket.Upgrader{
-			CheckOrigin: func(r *http.Request) bool {
-				origin := r.Header.Get("Origin")
-				if origin == "" {
-					return true
-				}
-				switch origin {
-				case "http://localhost:8080", "https://localhost:8080",
-					"http://127.0.0.1:8080", "https://127.0.0.1:8080",
-					"http://localhost:3000", "https://localhost:3000",
-					"http://127.0.0.1:3000", "https://127.0.0.1:3000":
-					return true
-				default:
-					return false
-				}
-			},
+		allowedOrigins: map[string]bool{
+			"http://localhost:8080":  true,
+			"https://localhost:8080": true,
+			"http://127.0.0.1:8080":  true,
+			"https://127.0.0.1:8080": true,
+			"http://localhost:3000":  true,
+			"http://127.0.0.1:3000":  true,
 		},
+		tickets:         NewTicketStore(),
 		messageQueue:    NewMessageQueue(1000),
 		reconnectionMgr: NewReconnectionManager(logger),
 		healthMonitor:   NewConnectionHealthMonitor(30*time.Second, logger),
 	}
+	s.upgrader = websocket.Upgrader{
+		CheckOrigin: s.checkOrigin,
+	}
 	s.broadcastManager = NewBroadcastManager(s, logger)
 	return s
+}
+
+func (s *Server) checkOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	s.originsMu.RLock()
+	defer s.originsMu.RUnlock()
+	if s.allowedOrigins["*"] {
+		return true
+	}
+	return s.allowedOrigins[origin]
+}
+
+// SetAllowedOrigins replaces the CORS/Origin allowlist for WebSocket upgrades.
+func (s *Server) SetAllowedOrigins(origins []string) {
+	if len(origins) == 0 {
+		return
+	}
+	m := make(map[string]bool, len(origins))
+	for _, o := range origins {
+		m[o] = true
+	}
+	s.originsMu.Lock()
+	s.allowedOrigins = m
+	s.originsMu.Unlock()
+}
+
+// TicketStore returns the server's single-use WebSocket ticket store.
+func (s *Server) TicketStore() *TicketStore {
+	return s.tickets
+}
+
+// StartBackground launches the WebSocket broadcast/sync background loops without binding a separate port.
+func (s *Server) StartBackground(ctx context.Context) {
+	go s.broadcastManager.Start(ctx)
+	go s.startTopologySyncer(ctx)
+	go s.startIncidentNotifier(ctx)
+	go s.startHeartbeatStreamer(ctx)
+	go s.startReliableDelivery(ctx)
+	go s.startHealthMonitor(ctx)
+	go s.heartbeatLoop(ctx)
 }
 
 // SetAuth configures JWT authentication for WebSocket upgrades.
@@ -185,15 +226,24 @@ func (s *Server) Stop(ctx context.Context) error {
 	return nil
 }
 
-// HandleWS handles WebSocket connections
+// HandleWS handles WebSocket connections.
+// When SetAuth is configured, clients must present either a valid single-use ?ticket=<token>
+// or an Authorization: Bearer <jwt> header.
 func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 	if s.auth != nil {
-		headers := map[string]string{
-			"Authorization": r.Header.Get("Authorization"),
-		}
-		if _, err := s.auth.Authenticate(headers); err != nil {
-			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
-			return
+		if ticket := r.URL.Query().Get("ticket"); ticket != "" {
+			if _, err := s.tickets.Consume(ticket); err != nil {
+				http.Error(w, `{"error":"unauthorized: invalid or expired websocket ticket"}`, http.StatusUnauthorized)
+				return
+			}
+		} else {
+			headers := map[string]string{
+				"Authorization": r.Header.Get("Authorization"),
+			}
+			if _, err := s.auth.Authenticate(headers); err != nil {
+				http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+				return
+			}
 		}
 	}
 

@@ -4,9 +4,12 @@ package http
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/onisimchukv/uptimefoundry/internal/auth"
 	"github.com/onisimchukv/uptimefoundry/internal/core/models"
@@ -22,11 +25,12 @@ const (
 	ClaimsContextKey contextKey = "claims"
 )
 
-// JWTAuthMiddleware enforces JWT token authentication and RBAC.
+// JWTAuthMiddleware enforces unified JWT (RS256) and optional static API token authentication with RBAC.
 type JWTAuthMiddleware struct {
-	jwtManager *auth.JWTManager
-	userRepo   ports.UserRepository
-	logger     *slog.Logger
+	jwtManager  *auth.JWTManager
+	userRepo    ports.UserRepository
+	staticToken []byte
+	logger      *slog.Logger
 }
 
 // NewJWTAuthMiddleware creates a new JWT authentication middleware.
@@ -38,6 +42,15 @@ func NewJWTAuthMiddleware(jwtManager *auth.JWTManager, userRepo ports.UserReposi
 	}
 }
 
+// SetStaticToken allows a configured static API token (via Bearer or X-API-Key) to authenticate as admin.
+func (m *JWTAuthMiddleware) SetStaticToken(token string) {
+	if token == "" {
+		m.staticToken = nil
+		return
+	}
+	m.staticToken = []byte(token)
+}
+
 // Middleware returns the HTTP handler middleware.
 func (m *JWTAuthMiddleware) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -47,7 +60,24 @@ func (m *JWTAuthMiddleware) Middleware(next http.Handler) http.Handler {
 			return
 		}
 
-		// Extract token from request
+		// Allow static API token (CLI / automation) via Bearer, token, or X-API-Key header
+		if len(m.staticToken) > 0 {
+			candidate := extractAnyToken(r)
+			if len(candidate) > 0 && subtle.ConstantTimeCompare([]byte(candidate), m.staticToken) == 1 {
+				now := time.Now().UTC()
+				claims := &auth.JWTClaims{
+					UserID:    "api-token",
+					Role:      string(models.RoleAdmin),
+					IssuedAt:  now,
+					ExpiresAt: now.Add(time.Hour),
+				}
+				ctx := context.WithValue(r.Context(), ClaimsContextKey, claims)
+				next.ServeHTTP(w, r.WithContext(ctx))
+				return
+			}
+		}
+
+		// Extract JWT token from Authorization: Bearer header
 		token, err := auth.ExtractTokenFromRequest(r.Header.Get("Authorization"))
 		if err != nil {
 			m.logger.Warn("missing or invalid auth token", slog.String("path", r.URL.Path))
@@ -63,36 +93,44 @@ func (m *JWTAuthMiddleware) Middleware(next http.Handler) http.Handler {
 			return
 		}
 
-		// Verify user exists
-		user, err := m.userRepo.GetUserByID(r.Context(), claims.UserID)
-		if err != nil {
-			m.logger.Warn("user not found", slog.String("user_id", claims.UserID), slog.String("path", r.URL.Path))
-			m.sendError(w, "unauthorized: user not found", http.StatusUnauthorized)
-			return
+		// Verify user exists and is enabled when userRepo is available
+		var ctx context.Context = r.Context()
+		if m.userRepo != nil {
+			user, err := m.userRepo.GetUserByID(r.Context(), claims.UserID)
+			if err != nil {
+				m.logger.Warn("user not found", slog.String("user_id", claims.UserID), slog.String("path", r.URL.Path))
+				m.sendError(w, "unauthorized: user not found", http.StatusUnauthorized)
+				return
+			}
+			if !user.Enabled {
+				m.logger.Warn("user account disabled", slog.String("user_id", claims.UserID), slog.String("path", r.URL.Path))
+				m.sendError(w, "unauthorized: account disabled", http.StatusForbidden)
+				return
+			}
+			ctx = context.WithValue(ctx, UserContextKey, user)
+			m.logger.Info("authenticated request",
+				slog.String("user_id", claims.UserID),
+				slog.String("user_email", user.Email),
+				slog.String("user_role", string(user.Role)),
+				slog.String("path", r.URL.Path),
+				slog.String("method", r.Method),
+			)
 		}
 
-		// Check if user is enabled
-		if !user.Enabled {
-			m.logger.Warn("user account disabled", slog.String("user_id", claims.UserID), slog.String("path", r.URL.Path))
-			m.sendError(w, "unauthorized: account disabled", http.StatusForbidden)
-			return
-		}
-
-		// Set user context
-		ctx := context.WithValue(r.Context(), UserContextKey, user)
 		ctx = context.WithValue(ctx, ClaimsContextKey, claims)
-
-		// Log authenticated request
-		m.logger.Info("authenticated request",
-			slog.String("user_id", claims.UserID),
-			slog.String("user_email", user.Email),
-			slog.String("user_role", string(user.Role)),
-			slog.String("path", r.URL.Path),
-			slog.String("method", r.Method),
-		)
-
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+func extractAnyToken(r *http.Request) string {
+	authHeader := r.Header.Get("Authorization")
+	if strings.HasPrefix(authHeader, "Bearer ") {
+		return strings.TrimPrefix(authHeader, "Bearer ")
+	}
+	if strings.HasPrefix(authHeader, "token ") {
+		return strings.TrimPrefix(authHeader, "token ")
+	}
+	return r.Header.Get("X-API-Key")
 }
 
 // RequireRole enforces role-based access control.
@@ -123,7 +161,7 @@ func (m *JWTAuthMiddleware) RequireRole(allowedRoles ...models.UserRole) func(ht
 	}
 }
 
-// isPublicEndpoint checks if the endpoint is public (no auth required).
+// isPublicEndpoint checks if the endpoint is public (no user JWT auth required).
 func (m *JWTAuthMiddleware) isPublicEndpoint(path string) bool {
 	exactPublicPaths := []string{
 		"/healthz",
@@ -131,6 +169,7 @@ func (m *JWTAuthMiddleware) isPublicEndpoint(path string) bool {
 		"/api/v1/version",
 		"/api/v1/status",
 		"/api/v1/users/auth",
+		"/api/v1/users/refresh",
 		"/metrics",
 	}
 

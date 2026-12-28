@@ -5,6 +5,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -195,7 +196,15 @@ type AIConfig struct {
 
 type SecurityConfig struct {
 	AuthToken   string                    `yaml:"auth_token"`
+	JWT         JWTConfig                 `yaml:"jwt"`
 	Remediation RemediationSecurityConfig `yaml:"remediation"`
+}
+
+// JWTConfig configures persistent RS256 signing keys and token lifetimes.
+type JWTConfig struct {
+	PrivateKeyPath  string        `yaml:"private_key_path"`
+	AccessTokenTTL  time.Duration `yaml:"access_token_ttl"`
+	RefreshTokenTTL time.Duration `yaml:"refresh_token_ttl"`
 }
 
 type RemediationSecurityConfig struct {
@@ -299,9 +308,26 @@ func DefaultConfig() *Config {
 			MaxContextTokens: 16384,
 		},
 		Security: SecurityConfig{
+			JWT: JWTConfig{
+				AccessTokenTTL:  15 * time.Minute,
+				RefreshTokenTTL: 7 * 24 * time.Hour,
+			},
 			Remediation: RemediationSecurityConfig{
 				Enabled:                  false,
 				RequireTwoPersonApproval: true,
+			},
+		},
+		WebSocket: WebSocketConfig{
+			Enabled:   false,
+			Port:      8083,
+			Heartbeat: 30,
+			AllowedOrigins: []string{
+				"http://localhost:8080",
+				"https://localhost:8080",
+				"http://127.0.0.1:8080",
+				"https://127.0.0.1:8080",
+				"http://localhost:3000",
+				"http://127.0.0.1:3000",
 			},
 		},
 	}
@@ -340,6 +366,18 @@ func Load(path string) (*Config, error) {
 	if value, ok := os.LookupEnv("UPTIMEFOUNDRY_AUTH_TOKEN"); ok {
 		cfg.Security.AuthToken = value
 	}
+	if value, ok := os.LookupEnv("UPTIMEFOUNDRY_JWT_PRIVATE_KEY_PATH"); ok {
+		cfg.Security.JWT.PrivateKeyPath = value
+	}
+	if value, ok := os.LookupEnv("UPTIMEFOUNDRY_WS_ALLOWED_ORIGINS"); ok {
+		var origins []string
+		for _, o := range strings.Split(value, ",") {
+			if trimmed := strings.TrimSpace(o); trimmed != "" {
+				origins = append(origins, trimmed)
+			}
+		}
+		cfg.WebSocket.AllowedOrigins = origins
+	}
 	if value, ok := os.LookupEnv("UPTIMEFOUNDRY_REMEDIATION_SECRET_KEY"); ok {
 		cfg.Security.Remediation.SecretKey = value
 	}
@@ -354,9 +392,10 @@ func Load(path string) (*Config, error) {
 
 // WebSocketConfig configures the WebSocket server
 type WebSocketConfig struct {
-	Enabled   bool   `yaml:"enabled"`
-	Port      int    `yaml:"port"`
-	Heartbeat int    `yaml:"heartbeat"` // seconds
+	Enabled        bool     `yaml:"enabled"`
+	Port           int      `yaml:"port"`
+	Heartbeat      int      `yaml:"heartbeat"` // seconds
+	AllowedOrigins []string `yaml:"allowed_origins"`
 }
 
 

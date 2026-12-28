@@ -311,3 +311,29 @@ func BenchmarkValidateToken(b *testing.B) {
 		}
 	}
 }
+
+func TestPersistentJWTKeyFile(t *testing.T) {
+	keyPath := t.TempDir() + "/jwt_rsa.pem"
+
+	m1, err := NewJWTManagerWithKeyFile(keyPath)
+	if err != nil {
+		t.Fatalf("create persistent manager 1: %v", err)
+	}
+	tok, err := m1.GenerateToken("user-persist", "admin", 15*time.Minute)
+	if err != nil {
+		t.Fatalf("generate token: %v", err)
+	}
+
+	// Reload from the same key file and verify previously issued token still validates
+	m2, err := NewJWTManagerWithKeyFile(keyPath)
+	if err != nil {
+		t.Fatalf("create persistent manager 2: %v", err)
+	}
+	claims, err := m2.ValidateToken(tok.Token)
+	if err != nil {
+		t.Fatalf("expected token from previous manager to validate after reload: %v", err)
+	}
+	if claims.UserID != "user-persist" || claims.Role != "admin" {
+		t.Fatalf("unexpected claims: %+v", claims)
+	}
+}

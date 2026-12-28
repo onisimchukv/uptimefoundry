@@ -171,3 +171,83 @@ func TestWebSocketServerShutdown(t *testing.T) {
 		t.Fatalf("unexpected stop error: %v", err)
 	}
 }
+
+func TestTicketStore_SingleUseAndExpiry(t *testing.T) {
+	store := NewTicketStore()
+	ticket, _, err := store.Issue(AuthResult{UserID: "u-1", UserEmail: "a@b.com", Role: "operator"}, time.Minute)
+	if err != nil {
+		t.Fatalf("issue ticket: %v", err)
+	}
+
+	got, err := store.Consume(ticket)
+	if err != nil {
+		t.Fatalf("consume valid ticket: %v", err)
+	}
+	if got.UserID != "u-1" || got.Role != "operator" {
+		t.Fatalf("unexpected ticket result: %+v", got)
+	}
+
+	// Second use must fail
+	if _, err := store.Consume(ticket); err == nil {
+		t.Fatal("expected error when reusing single-use ticket")
+	}
+
+	// Expired ticket must fail
+	expired, _, err := store.Issue(AuthResult{UserID: "u-2"}, 1*time.Millisecond)
+	if err != nil {
+		t.Fatalf("issue expired ticket: %v", err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	if _, err := store.Consume(expired); err == nil {
+		t.Fatal("expected error for expired ticket")
+	}
+}
+
+func TestWebSocketOriginAllowlist(t *testing.T) {
+	srv := newTestServer()
+	srv.SetAllowedOrigins([]string{"https://console.example.com"})
+
+	reqOK := httptest.NewRequest(http.MethodGet, "/ws", nil)
+	reqOK.Header.Set("Origin", "https://console.example.com")
+	if !srv.checkOrigin(reqOK) {
+		t.Fatal("expected configured origin to be allowed")
+	}
+
+	reqBad := httptest.NewRequest(http.MethodGet, "/ws", nil)
+	reqBad.Header.Set("Origin", "https://evil.example.com")
+	if srv.checkOrigin(reqBad) {
+		t.Fatal("expected unlisted origin to be rejected")
+	}
+}
+
+func TestWebSocketTicketAuthUpgrade(t *testing.T) {
+	srv := newTestServer()
+	srv.SetAuth(NewWebSocketAuth(nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil))))
+
+	ts := httptest.NewServer(http.HandlerFunc(srv.HandleWS))
+	defer ts.Close()
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http")
+
+	// Unauthenticated upgrade must be rejected
+	if _, resp, err := websocket.DefaultDialer.Dial(wsURL, nil); err == nil {
+		t.Fatal("expected unauthenticated upgrade to fail")
+	} else if resp != nil && resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", resp.StatusCode)
+	}
+
+	// Upgrade with valid single-use ticket succeeds
+	ticket, _, err := srv.TicketStore().Issue(AuthResult{UserID: "u-1", Role: "operator"}, time.Minute)
+	if err != nil {
+		t.Fatalf("issue ticket: %v", err)
+	}
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL+"?ticket="+ticket, nil)
+	if err != nil {
+		t.Fatalf("expected upgrade with valid ticket to succeed, got: %v", err)
+	}
+	conn.Close()
+
+	// Reusing the same ticket must fail
+	if _, _, err := websocket.DefaultDialer.Dial(wsURL+"?ticket="+ticket, nil); err == nil {
+		t.Fatal("expected upgrade with reused ticket to fail")
+	}
+}

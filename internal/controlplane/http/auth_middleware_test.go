@@ -198,6 +198,23 @@ func TestJWTAuthMiddlewareAndRBAC(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for disabled user, got %d", rec.Code)
 	}
+
+	// Static API token authenticates as admin alongside JWT
+	mw.SetStaticToken("cli-static-secret")
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/admin", nil)
+	req.Header.Set("X-API-Key", "cli-static-secret")
+	rec = httptest.NewRecorder()
+	adminOnly.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for static API token on admin route, got %d", rec.Code)
+	}
+
+	// /api/v1/users/refresh IS public
+	rec = httptest.NewRecorder()
+	protected.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/users/refresh", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for /api/v1/users/refresh, got %d", rec.Code)
+	}
 }
 
 func TestUsersAndAgentsHandlers(t *testing.T) {

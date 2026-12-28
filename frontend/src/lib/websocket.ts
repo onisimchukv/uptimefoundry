@@ -20,6 +20,7 @@ const MAX_RECONNECT_ATTEMPTS = 10;
 
 export type WebSocketState = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
 type MessageHandler = (message: WebSocketMessage) => void;
+type TicketProvider = () => Promise<string | null>;
 
 interface ServerEnvelope extends Record<string, unknown> {
   type?: string;
@@ -39,9 +40,19 @@ class WebSocketClient {
   private manualDisconnect = false;
   private handlers: Map<string, Set<MessageHandler>> = new Map();
   private pendingMessages: string[] = [];
+  private ticketProvider: TicketProvider | null = null;
+  private connectInFlight = false;
 
   constructor(url: string = DEFAULT_WS_URL) {
     this.url = url;
+  }
+
+  /**
+   * Registers an async callback returning a short-lived single-use WS ticket
+   * (e.g. from POST /api/v1/ws/ticket). Appended as ?ticket=<value> on upgrade.
+   */
+  setTicketProvider(provider: TicketProvider | null): void {
+    this.ticketProvider = provider;
   }
 
   connect(url?: string): void {
@@ -52,9 +63,10 @@ class WebSocketClient {
       this.url = url;
     }
     if (
-      this.socket &&
-      (this.socket.readyState === WebSocket.OPEN ||
-        this.socket.readyState === WebSocket.CONNECTING)
+      this.connectInFlight ||
+      (this.socket &&
+        (this.socket.readyState === WebSocket.OPEN ||
+          this.socket.readyState === WebSocket.CONNECTING))
     ) {
       return;
     }
@@ -62,12 +74,39 @@ class WebSocketClient {
     this.manualDisconnect = false;
     this.clearReconnectTimer();
     this.state = this.reconnectAttempts > 0 ? 'reconnecting' : 'connecting';
+    this.connectInFlight = true;
+
+    void this.openSocket();
+  }
+
+  private async openSocket(): Promise<void> {
+    let targetURL = this.url;
+    if (this.ticketProvider) {
+      try {
+        const ticket = await this.ticketProvider();
+        if (ticket) {
+          const sep = targetURL.includes('?') ? '&' : '?';
+          targetURL = `${targetURL}${sep}ticket=${encodeURIComponent(ticket)}`;
+        }
+      } catch (error) {
+        console.error('[WebSocket] Failed to acquire ticket:', error);
+        this.connectInFlight = false;
+        this.scheduleReconnect();
+        return;
+      }
+    }
+
+    if (this.manualDisconnect) {
+      this.connectInFlight = false;
+      return;
+    }
 
     try {
-      const ws = new WebSocket(this.url);
+      const ws = new WebSocket(targetURL);
       this.socket = ws;
 
       ws.onopen = () => {
+        this.connectInFlight = false;
         this.state = 'connected';
         this.reconnectAttempts = 0;
         this.resubscribeAll();
@@ -92,6 +131,7 @@ class WebSocketClient {
       };
 
       ws.onclose = () => {
+        this.connectInFlight = false;
         this.stopHeartbeat();
         this.socket = null;
         if (this.manualDisconnect) {
@@ -101,6 +141,7 @@ class WebSocketClient {
         this.scheduleReconnect();
       };
     } catch (error) {
+      this.connectInFlight = false;
       console.error('[WebSocket] Failed to create socket:', error);
       this.scheduleReconnect();
     }

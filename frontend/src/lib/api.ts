@@ -51,11 +51,24 @@ let accessToken: string | null = null;
 export function setAuthToken(token: string): void {
   accessToken = token;
   client.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+  wsClient.setTicketProvider(async () => {
+    const ticket = await requestWSTicket();
+    return ticket;
+  });
 }
 
 export function clearAuthToken(): void {
   accessToken = null;
   delete client.defaults.headers.common['Authorization'];
+  wsClient.setTicketProvider(null);
+}
+
+export async function requestWSTicket(): Promise<string | null> {
+  if (!accessToken) {
+    return null;
+  }
+  const resp = await client.post<unknown, { ticket?: string }>('/ws/ticket');
+  return resp?.ticket ?? null;
 }
 
 // Request interceptor to add request ID
@@ -434,6 +447,7 @@ export async function getDashboard(): Promise<ApiResponse<DashboardResponse>> {
 export const api = {
   setAuthToken,
   clearAuthToken,
+  requestWSTicket,
   getTopology,
   getTopologyStream,
   getMetrics,
