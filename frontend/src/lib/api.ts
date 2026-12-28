@@ -7,6 +7,7 @@ import axios, {
   InternalAxiosRequestConfig,
 } from 'axios';
 import { v4 as uuidv4 } from 'uuid';
+import { wsClient } from './websocket';
 import type {
   ApiResponse,
   TopologyResponse,
@@ -107,9 +108,13 @@ export async function getTopologyStream(
   clusterId: string,
   onMessage: (message: TopologyResponse) => void
 ): Promise<() => void> {
-  // WebSocket connection for topology streaming
-  // Implementation in WebSocket client
-  return () => {};
+  const unsubscribe = wsClient.subscribeTopology((event) => {
+    if (event.payload) {
+      onMessage(event.payload);
+    }
+  });
+  wsClient.requestTopology(clusterId);
+  return unsubscribe;
 }
 
 // ============ Metrics API ============

@@ -101,9 +101,19 @@ func NewServer(
 		logger:       logger,
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(r *http.Request) bool {
-				// Allow connections from same origin
 				origin := r.Header.Get("Origin")
-				return origin == "https://localhost:8080" || origin == "http://localhost:8080" || origin == ""
+				if origin == "" {
+					return true
+				}
+				switch origin {
+				case "http://localhost:8080", "https://localhost:8080",
+					"http://127.0.0.1:8080", "https://127.0.0.1:8080",
+					"http://localhost:3000", "https://localhost:3000",
+					"http://127.0.0.1:3000", "https://127.0.0.1:3000":
+					return true
+				default:
+					return false
+				}
 			},
 		},
 		messageQueue:    NewMessageQueue(1000),
@@ -397,20 +407,40 @@ func (s *Server) handleGetTopology(connID string, msg map[string]any) {
 	s.broadcastToSubscribers("topology:update", payloadJSON)
 }
 
-// broadcastToSubscribers broadcasts a message to all subscribers of an event type
+// broadcastToSubscribers broadcasts a message to all subscribers of an event type.
+// It ensures JSON object payloads carry a "type" field matching eventType so native
+// WebSocket clients can route events reliably without breaking typed fields.
 func (s *Server) broadcastToSubscribers(eventType string, payload []byte) {
+	framed := ensureEventType(eventType, payload)
+
 	s.connectionsMu.RLock()
 	defer s.connectionsMu.RUnlock()
 
 	for _, conn := range s.connections {
 		if _, ok := conn.Subscriptions[eventType]; ok {
 			select {
-			case conn.send <- payload:
+			case conn.send <- framed:
 			default:
 				s.logger.Warn("WebSocket send buffer full, dropping message", slog.String("event", eventType))
 			}
 		}
 	}
+}
+
+func ensureEventType(eventType string, payload []byte) []byte {
+	var obj map[string]any
+	if err := json.Unmarshal(payload, &obj); err != nil || obj == nil {
+		return payload
+	}
+	if _, exists := obj["type"]; exists {
+		return payload
+	}
+	obj["type"] = eventType
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return payload
+	}
+	return out
 }
 
 // sendPong sends a pong response
@@ -423,7 +453,7 @@ func (s *Server) sendPong(connID string) {
 	}
 
 	conn.touch()
-	s.sendToConnection(connID, map[string]any{"status": "pong"})
+	s.sendToConnection(connID, map[string]any{"type": "pong", "status": "pong"})
 }
 
 // sendToConnection sends a message to a specific connection

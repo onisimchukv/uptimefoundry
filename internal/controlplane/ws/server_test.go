@@ -76,9 +76,15 @@ func TestWebSocketSubscribeAndBroadcast(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected broadcast message, got error: %v", err)
 	}
-	var got IncidentEvent
+	var got struct {
+		Type      string `json:"type"`
+		EventType string `json:"event_type"`
+	}
 	if err := json.Unmarshal(msg, &got); err != nil {
 		t.Fatalf("failed to decode broadcast: %v", err)
+	}
+	if got.Type != "incident:update" {
+		t.Fatalf("expected type incident:update, got %q", got.Type)
 	}
 	if got.EventType != "incident:created" {
 		t.Fatalf("expected event_type incident:created, got %q", got.EventType)
@@ -106,8 +112,8 @@ func TestWebSocketPingPong(t *testing.T) {
 	if err := conn.ReadJSON(&resp); err != nil {
 		t.Fatalf("pong read failed: %v", err)
 	}
-	if resp["status"] != "pong" {
-		t.Fatalf("expected status pong, got %v", resp["status"])
+	if resp["type"] != "pong" || resp["status"] != "pong" {
+		t.Fatalf("expected type/status pong, got %v", resp)
 	}
 }
 
