@@ -51,16 +51,14 @@ func main() {
 		slog.String("version", "1.3.0"),
 	)
 
-	// Set up Verifier
+	// Set up Verifier (fail closed when no signing key is configured)
 	var verifier actuator.TaskVerifier
 	secretKey := os.Getenv("UPTIMEFOUNDRY_ACTUATOR_SECRET_KEY")
-	if secretKey != "" {
-		verifier = actuator.NewHMACVerifier([]byte(secretKey))
-	} else {
-		// Development default key with explicit warning
-		logger.Warn("running with default development actuator HMAC key; do not use in production")
-		verifier = actuator.NewHMACVerifier([]byte("uptimefoundry-actuator-dev-key"))
+	if secretKey == "" {
+		logger.Error("UPTIMEFOUNDRY_ACTUATOR_SECRET_KEY is required; refusing to start with a default development key")
+		os.Exit(1)
 	}
+	verifier = actuator.NewHMACVerifier([]byte(secretKey))
 
 	// Local Security Policy Ceiling (aligned with SystemExecutor supported actions)
 	allowedActions := map[string]bool{

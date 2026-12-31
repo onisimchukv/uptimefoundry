@@ -193,6 +193,20 @@ func main() {
 			userRepo = postgres.NewUserRepository(db.Pool, logger)
 			topTraverser = traverser.New(graphEngine, logger)
 
+			// Opt-in initial admin bootstrap (no default/hardcoded password ever seeded)
+			bootstrapEmail := os.Getenv("UPTIMEFOUNDRY_BOOTSTRAP_ADMIN_EMAIL")
+			bootstrapPass := os.Getenv("UPTIMEFOUNDRY_BOOTSTRAP_ADMIN_PASSWORD")
+			if bootstrapEmail != "" && bootstrapPass != "" {
+				existing, listErr := userRepo.Get(ctx)
+				if listErr == nil && len(existing) == 0 {
+					if _, createErr := userRepo.Create(ctx, bootstrapEmail, bootstrapPass, string(models.RoleAdmin)); createErr != nil {
+						logger.Error("failed to bootstrap initial admin user", slog.Any("error", createErr))
+					} else {
+						logger.Info("bootstrapped initial admin user", slog.String("email", bootstrapEmail))
+					}
+				}
+			}
+
 			// Initialize Topology Service
 			topologyService = topology.NewTopologyService(agentRepo, relationshipRepo)
 
@@ -443,22 +457,38 @@ func main() {
 		_ = json.NewEncoder(w).Encode(status)
 	})
 
-	// Discovery Endpoints
-	mux.HandleFunc("/api/v1/discovery/runs", func(w http.ResponseWriter, r *http.Request) {
+	authEnabled := userRepo != nil || cfg.Security.AuthToken != ""
+	requireRoles := func(roles []models.UserRole, h http.HandlerFunc) http.Handler {
+		if !authEnabled {
+			return h
+		}
+		return jwtAuthMiddleware.RequireRole(roles...)(h)
+	}
+	adminOnly := func(h http.HandlerFunc) http.Handler {
+		return requireRoles([]models.UserRole{models.RoleAdmin}, h)
+	}
+	operatorOrAdmin := func(h http.HandlerFunc) http.Handler {
+		return requireRoles([]models.UserRole{models.RoleAdmin, models.RoleOperator}, h)
+	}
+
+	// Discovery Endpoints (POST requires operator/admin; GET allowed for viewer+)
+	mux.Handle("/api/v1/discovery/runs", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 
 		if r.Method == http.MethodPost {
-			if discoveryRunner == nil {
-				http.Error(w, `{"error":"discovery runner unavailable"}`, http.StatusServiceUnavailable)
-				return
-			}
-			envID := r.URL.Query().Get("environment_id")
-			run, err := discoveryRunner.RunAll(r.Context(), envID)
-			if err != nil {
-				http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusInternalServerError)
-				return
-			}
-			_ = json.NewEncoder(w).Encode(run)
+			operatorOrAdmin(func(w http.ResponseWriter, r *http.Request) {
+				if discoveryRunner == nil {
+					http.Error(w, `{"error":"discovery runner unavailable"}`, http.StatusServiceUnavailable)
+					return
+				}
+				envID := r.URL.Query().Get("environment_id")
+				run, err := discoveryRunner.RunAll(r.Context(), envID)
+				if err != nil {
+					http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusInternalServerError)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(run)
+			}).ServeHTTP(w, r)
 			return
 		}
 
@@ -481,7 +511,7 @@ func main() {
 		}
 
 		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
-	})
+	}))
 
 	// Resource API Endpoints
 	mux.HandleFunc("/api/v1/resources", func(w http.ResponseWriter, r *http.Request) {
@@ -729,7 +759,7 @@ func main() {
 		})
 	}
 
-	mux.HandleFunc("/api/v1/agents/tokens", func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("/api/v1/agents/tokens", adminOnly(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method != http.MethodPost {
 			http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
@@ -755,7 +785,7 @@ func main() {
 			"max_uses":       req.MaxUses,
 			"expires_in":     "24h",
 		})
-	})
+	}))
 
 	// Knowledge & Operational RAG Endpoints (Milestone M6 & M6b)
 	mux.HandleFunc("/api/v1/knowledge/search", func(w http.ResponseWriter, r *http.Request) {
@@ -802,7 +832,7 @@ func main() {
 		_ = json.NewEncoder(w).Encode(results)
 	})
 
-	mux.HandleFunc("/api/v1/knowledge/reindex", func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("/api/v1/knowledge/reindex", adminOnly(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method != http.MethodPost {
 			http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
@@ -823,10 +853,11 @@ func main() {
 			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": "reindexed", "total_chunks": total})
-	})
+	}))
 
 	// Incidents & AI-Assisted Investigation Endpoints (Milestone M8)
-	mux.HandleFunc("/api/v1/incidents", func(w http.ResponseWriter, r *http.Request) {
+	// POST /api/v1/incidents requires operator/admin; GET allowed for viewer+.
+	mux.Handle("/api/v1/incidents", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if incidentRepo == nil {
 			http.Error(w, `{"error":"incident repository unavailable"}`, http.StatusServiceUnavailable)
@@ -834,16 +865,18 @@ func main() {
 		}
 
 		if r.Method == http.MethodPost {
-			var inc models.Incident
-			if err := json.NewDecoder(r.Body).Decode(&inc); err != nil {
-				http.Error(w, `{"error":"invalid request json"}`, http.StatusBadRequest)
-				return
-			}
-			if err := incidentRepo.CreateIncident(r.Context(), &inc); err != nil {
-				http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusInternalServerError)
-				return
-			}
-			_ = json.NewEncoder(w).Encode(inc)
+			operatorOrAdmin(func(w http.ResponseWriter, r *http.Request) {
+				var inc models.Incident
+				if err := json.NewDecoder(r.Body).Decode(&inc); err != nil {
+					http.Error(w, `{"error":"invalid request json"}`, http.StatusBadRequest)
+					return
+				}
+				if err := incidentRepo.CreateIncident(r.Context(), &inc); err != nil {
+					http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusInternalServerError)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(inc)
+			}).ServeHTTP(w, r)
 			return
 		}
 
@@ -863,9 +896,9 @@ func main() {
 		}
 
 		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
-	})
+	}))
 
-	mux.HandleFunc("/api/v1/incidents/investigate", func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("/api/v1/incidents/investigate", operatorOrAdmin(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method != http.MethodPost {
 			http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
@@ -894,7 +927,7 @@ func main() {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(inv)
-	})
+	}))
 
 	mux.HandleFunc("/api/v1/investigations", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -934,7 +967,7 @@ func main() {
 		_ = json.NewEncoder(w).Encode(rem)
 	})
 
-	mux.HandleFunc("/api/v1/remediations/approve", func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("/api/v1/remediations/approve", adminOnly(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method != http.MethodPost {
 			http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
@@ -945,16 +978,39 @@ func main() {
 			return
 		}
 
+		// Fail closed when no remediation signing key is configured (never use a public default key)
+		signingKey := []byte(cfg.Security.Remediation.SecretKey)
+		if len(signingKey) == 0 {
+			logger.Error("remediation signing key is not configured; refusing to approve or sign task")
+			http.Error(w, `{"error":"remediation signing key not configured"}`, http.StatusInternalServerError)
+			return
+		}
+
+		// Derive approver identity strictly from authenticated request context (never request body)
+		approver := ""
+		if u, ok := r.Context().Value(cphttp.UserContextKey).(*models.User); ok && u != nil && u.Email != "" {
+			approver = u.Email
+		} else if claims, ok := r.Context().Value(cphttp.ClaimsContextKey).(*auth.JWTClaims); ok && claims != nil && claims.UserID != "" {
+			approver = claims.UserID
+		}
+		if approver == "" {
+			http.Error(w, `{"error":"unauthorized: authenticated approver identity required"}`, http.StatusUnauthorized)
+			return
+		}
+
 		var req struct {
-			ID       string `json:"id"`
-			Approver string `json:"approver"`
+			ID string `json:"id"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, `{"error":"invalid request json"}`, http.StatusBadRequest)
 			return
 		}
+		if req.ID == "" {
+			http.Error(w, `{"error":"id is required"}`, http.StatusBadRequest)
+			return
+		}
 
-		if err := incidentRepo.ApproveProposal(r.Context(), req.ID, req.Approver); err != nil {
+		if err := incidentRepo.ApproveProposal(r.Context(), req.ID, approver); err != nil {
 			http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusBadRequest)
 			return
 		}
@@ -965,18 +1021,6 @@ func main() {
 			logger.Error("failed to load approved remediation proposal", slog.Any("error", err))
 			_ = json.NewEncoder(w).Encode(map[string]string{"status": "approved", "id": req.ID})
 			return
-		}
-
-		// Sign task with secret key (fail closed when remediation is explicitly enabled without a key)
-		signingKey := []byte(cfg.Security.Remediation.SecretKey)
-		if len(signingKey) == 0 {
-			if cfg.Security.Remediation.Enabled {
-				logger.Error("remediation signing key is not configured; refusing to sign task")
-				http.Error(w, `{"error":"remediation signing key not configured"}`, http.StatusInternalServerError)
-				return
-			}
-			logger.Warn("using development fallback signing key because security.remediation.secret_key is unset")
-			signingKey = []byte("uptimefoundry-actuator-dev-key")
 		}
 
 		target := ""
@@ -998,7 +1042,7 @@ func main() {
 			ActionType: rem.ActionType,
 			Target:     target,
 			Parameters: params,
-			ApprovedBy: req.Approver,
+			ApprovedBy: approver,
 			IssuedAt:   time.Now().UTC(),
 			ExpiresAt:  time.Now().UTC().Add(10 * time.Minute),
 			DryRun:     false,
@@ -1025,11 +1069,12 @@ func main() {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"status":       "approved",
 			"id":           req.ID,
+			"approved_by":  approver,
 			"target_agent": routedAgent,
 			"action_type":  rem.ActionType,
 			"queued":       true,
 		})
-	})
+	}))
 
 	// Convenience endpoint for log queries (/metrics is served by MetricsMiddleware)
 	if logsProvider != nil {
@@ -1087,18 +1132,37 @@ func main() {
 		}()
 	}
 
-	// Initialize users handler with real RS256 JWT issuance and rotating refresh tokens
+	// Initialize users handler with real RS256 JWT issuance and rotating refresh tokens.
+	// /api/v1/users/auth and /api/v1/users/refresh are public; /api/v1/users requires admin role.
 	if userRepo != nil {
 		usersHandler := cphttp.NewUsersHandlerWithJWT(userRepo, jwtManager)
-		mux.Handle("/api/v1/users", usersHandler)
+		mux.Handle("/api/v1/users", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+			usersHandler.ServeHTTP(w, r)
+		}))
 		mux.Handle("/api/v1/users/", usersHandler)
 	}
 
-	// Initialize agents handler with agent repository and mount it on the main mux
+	// Initialize agents handler (GET allowed for viewer+; POST/PATCH/DELETE require admin)
 	if agentRepo != nil {
 		agentsHandler := cphttp.NewAgentsHandler(agentRepo)
-		mux.Handle("/api/v1/agents", agentsHandler)
-		mux.Handle("/api/v1/agents/", agentsHandler)
+		mux.Handle("/api/v1/agents", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				adminOnly(func(w http.ResponseWriter, r *http.Request) {
+					agentsHandler.ServeHTTP(w, r)
+				}).ServeHTTP(w, r)
+				return
+			}
+			agentsHandler.ServeHTTP(w, r)
+		}))
+		mux.Handle("/api/v1/agents/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				adminOnly(func(w http.ResponseWriter, r *http.Request) {
+					agentsHandler.ServeHTTP(w, r)
+				}).ServeHTTP(w, r)
+				return
+			}
+			agentsHandler.ServeHTTP(w, r)
+		}))
 	}
 
 	// Always initialize WebSocket server and mount /ws on the main control-plane mux (same origin/TLS/port).

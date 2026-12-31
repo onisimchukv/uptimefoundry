@@ -180,22 +180,22 @@ UptimeFoundry follows a control-plane architecture with specialized agents:
 Traditional monitoring tells you **what** is broken. UptimeFoundry tells you **why** it's broken by understanding infrastructure relationships:
 
 ```bash
-# Query: "Show me all services affected by database-1 failure"
-GET /api/v1/topology/blast-radius?target=database-1
+# Query all services affected by a resource UUID failure
+GET /api/v1/topology/blast-radius?resource_id=<resource-uuid>&hops=2
 ```
 
 ### 2. AI-Powered Root Cause Analysis
 
-Investigate incidents with natural language queries:
+Trigger an investigation for an existing incident:
 
 ```bash
-# Query: "Why is response time increasing?"
-POST /api/v1/investigate
+POST /api/v1/incidents/investigate
 {
-  "query": "Why is API response time increasing?",
-  "time_range": "1h"
+  "incident_id": "<incident-uuid>"
 }
 ```
+
+> **Note:** `ai.enabled` is `false` by default in `configs/uptimefoundry.example.yaml`. Until a local OpenAI-compatible inference endpoint (such as Ollama or vLLM) is configured and enabled, investigations return a deterministic fallback analysis.
 
 The AI analyzes:
 - Infrastructure topology
@@ -256,30 +256,29 @@ scripts/             Release and deployment utilities
 
 **UptimeFoundry approach:**
 ```bash
-# One command to get the full picture
-curl -X POST http://localhost:8080/api/v1/investigate \
+# 1. Create an incident (requires operator or admin role)
+curl -X POST http://127.0.0.1:8080/api/v1/incidents \
   -H "Authorization: Bearer $TOKEN" \
-  -d '{"query": "API response time slow", "time_range": "1h"}'
+  -H "Content-Type: application/json" \
+  -d '{"environment_id":"00000000-0000-0000-0000-000000000001","title":"API response time slow","description":"Latency spike on checkout","severity":"high","source":"manual","primary_resource_id":"<resource-uuid>"}'
 
-# Result: AI-generated investigation with:
-# - Root cause hypothesis (85% confidence)
-# - Affected services (from topology)
-# - Evidence (metrics, logs)
-# - Recommended actions
+# 2. Trigger investigation for that incident_id
+curl -X POST http://127.0.0.1:8080/api/v1/incidents/investigate \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"incident_id":"<incident-uuid>"}'
 ```
+
+> Without `ai.enabled: true` and a running local LLM endpoint, step 2 uses a deterministic fallback summary.
 
 ### Impact Analysis
 
 **Scenario:** Planning to restart database-1
 
 ```bash
-# See what will be affected
-curl http://localhost:8080/api/v1/topology/blast-radius?target=database-1
-
-# Result:
-# - 12 services depend on database-1
-# - 3 critical services (customer-facing)
-# - Recommended maintenance window
+# See what will be affected around a resource UUID
+curl "http://127.0.0.1:8080/api/v1/topology/blast-radius?resource_id=<resource-uuid>&hops=2" \
+  -H "Authorization: Bearer $TOKEN"
 ```
 
 ### Anomaly Detection
@@ -287,14 +286,11 @@ curl http://localhost:8080/api/v1/topology/blast-radius?target=database-1
 **Scenario:** Unusual traffic pattern
 
 ```bash
-# Query for anomalies
-curl -X POST http://localhost:8080/api/v1/investigate \
-  -d '{"query": "Unusual traffic patterns", "time_range": "24h"}'
-
-# AI correlates with:
-# - Topology changes
-# - Deployment events
-# - External factors
+# Query for metrics anomalies directly via VictoriaMetrics proxy
+curl -X POST http://127.0.0.1:8080/api/v1/telemetry/metrics/query \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"query":"sum(rate(http_requests_total{status=~\"5..\"}[5m]))"}'
 ```
 
 ## Security

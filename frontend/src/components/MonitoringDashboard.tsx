@@ -1,13 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-  LineChart,
-  Line,
   AreaChart,
   Area,
-  BarChart,
-  Bar,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -17,213 +14,178 @@ import {
 } from 'recharts';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../lib/api';
-import type { Metric, LogEntry } from '../types';
+import type { LogEntry, MetricSeries } from '../types/api';
+
+const LOG_COLORS: Record<string, string> = {
+  debug: '#90caf9',
+  info: '#4caf50',
+  warn: '#ff9800',
+  error: '#f44336',
+};
 
 export const MonitoringDashboard: React.FC = () => {
-  // Fetch monitoring data using React Query
   const { data: monitoringData, isLoading, error } = useQuery({
     queryKey: ['monitoring'],
-    queryFn: async () => {
-      const data = await api.getMonitoring();
-      return data;
-    },
+    queryFn: () => api.getMonitoring(),
     staleTime: 5000,
     refetchInterval: 5000,
   });
-  const [selectedMetric, setSelectedMetric] = useState<string>('cpu_usage');
+
+  const [selectedMetric, setSelectedMetric] = useState<string>('');
   const [logFilter, setLogFilter] = useState<string>('all');
-  const [timeRange, setTimeRange] = useState<string>('5m');
 
-  // Mock data for demonstration
-  const mockMetrics = [
-    {
-      name: 'cpu_usage',
-      labels: { '0': '12', '1': '25', '2': '18', '3': '32', '4': '28', '5': '22', '6': '35', '7': '42', '8': '38', '9': '30' }
-    },
-    {
-      name: 'memory_usage',
-      labels: { '0': '45', '1': '48', '2': '52', '3': '55', '4': '50', '5': '47', '6': '53', '7': '58', '8': '56', '9': '54' }
-    },
-    {
-      name: 'network_in',
-      labels: { '0': '120', '1': '135', '2': '118', '3': '142', '4': '128', '5': '133', '6': '145', '7': '150', '8': '140', '9': '138' }
-    },
-    {
-      name: 'network_out',
-      labels: { '0': '85', '1': '92', '2': '78', '3': '105', '4': '88', '5': '95', '6': '110', '7': '115', '8': '100', '9': '98' }
-    },
-    {
-      name: 'disk_io',
-      labels: { '0': '45', '1': '52', '2': '48', '3': '65', '4': '55', '5': '58', '6': '70', '7': '75', '8': '68', '9': '62' }
-    },
-    {
-      name: 'connections',
-      labels: { '0': '12', '1': '15', '2': '18', '3': '22', '4': '20', '5': '25', '6': '28', '7': '30', '8': '26', '9': '24' }
+  const seriesList: MetricSeries[] = useMemo(
+    () => monitoringData?.data?.metrics ?? [],
+    [monitoringData]
+  );
+  const logs: LogEntry[] = useMemo(
+    () => monitoringData?.data?.logs ?? [],
+    [monitoringData]
+  );
+
+  const activeMetricName = useMemo(() => {
+    if (selectedMetric && seriesList.some((s) => s.metric === selectedMetric)) {
+      return selectedMetric;
     }
-  ];
+    return seriesList[0]?.metric ?? '';
+  }, [selectedMetric, seriesList]);
 
-  const mockLogs: LogEntry[] = [
-    { id: '1', timestamp: new Date().toISOString(), level: 'info', service: 'api-gateway', message: 'Request processed successfully' },
-    { id: '2', timestamp: new Date(Date.now() - 60000).toISOString(), level: 'debug', service: 'auth-service', message: 'Token validated' },
-    { id: '3', timestamp: new Date(Date.now() - 120000).toISOString(), level: 'warn', service: 'database', message: 'Slow query detected' },
-    { id: '4', timestamp: new Date(Date.now() - 180000).toISOString(), level: 'error', service: 'cache-service', message: 'Connection timeout' },
-    { id: '5', timestamp: new Date(Date.now() - 240000).toISOString(), level: 'info', service: 'api-gateway', message: 'Health check passed' },
-    { id: '6', timestamp: new Date(Date.now() - 300000).toISOString(), level: 'info', service: 'worker', message: 'Job completed' },
-    { id: '7', timestamp: new Date(Date.now() - 360000).toISOString(), level: 'debug', service: 'api-gateway', message: 'Cache hit' },
-    { id: '8', timestamp: new Date(Date.now() - 420000).toISOString(), level: 'warn', service: 'auth-service', message: 'Rate limit approaching' },
-    { id: '9', timestamp: new Date(Date.now() - 480000).toISOString(), level: 'info', service: 'database', message: 'Connection pool healthy' },
-    { id: '10', timestamp: new Date(Date.now() - 540000).toISOString(), level: 'error', service: 'worker', message: 'Task failed' },
-  ];
+  const chartData = useMemo(() => {
+    const match = seriesList.find((s) => s.metric === activeMetricName);
+    if (!match) return [];
+    return match.values.map(([ts, val]) => ({
+      time: new Date(ts).toLocaleTimeString(),
+      [activeMetricName]: val,
+    }));
+  }, [seriesList, activeMetricName]);
 
-  const filteredLogs = logFilter === 'all'
-    ? mockLogs
-    : mockLogs.filter(log => log.level === logFilter);
-
-  const getMetricData = () => {
-    if (isLoading) return [];
-    
-    if (mockMetrics.length > 0) {
-      const metric = mockMetrics.find(m => m.name === selectedMetric) || mockMetrics[0];
-      const values = metric.labels ? Object.entries(metric.labels) : [];
-      return values.map(([label, value], index) => ({
-        name: index,
-        [selectedMetric]: parseFloat(value)
-      }));
-    }
-    return [];
-  };
-  
-  const getLogLevels = () => {
-    return ['all', 'debug', 'info', 'warn', 'error'];
-  };
-
-  const getLogColors = () => {
-    return {
-      all: '#666',
-      debug: '#90caf9',
-      info: '#4caf50',
-      warn: '#ff9800',
-      error: '#f44336',
-    };
-  };
+  const filteredLogs = useMemo(() => {
+    if (logFilter === 'all') return logs;
+    return logs.filter((log) => log.level === logFilter);
+  }, [logs, logFilter]);
 
   return (
     <div className="card">
       <div className="card-header">
         <h3 className="card-title">Real-time Monitoring</h3>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <select
-            value={timeRange}
-            onChange={(e) => console.log('Time range:', e.target.value)}
-            style={{ padding: '6px 12px', borderRadius: 4, border: '1px solid #ddd' }}
-          >
-            <option value="5m">Last 5 minutes</option>
-            <option value="15m">Last 15 minutes</option>
-            <option value="1h">Last 1 hour</option>
-            <option value="4h">Last 4 hours</option>
-            <option value="24h">Last 24 hours</option>
-          </select>
-        </div>
       </div>
+
+      {error && (
+        <div
+          style={{
+            marginBottom: 16,
+            padding: '10px 14px',
+            borderRadius: 4,
+            background: '#fff3cd',
+            border: '1px solid #ffe69c',
+            color: '#664d03',
+            fontSize: '0.85rem',
+          }}
+        >
+          Unable to load live telemetry from VictoriaMetrics/Loki. Ensure telemetry providers are
+          configured and running on the control plane.
+        </div>
+      )}
 
       {/* Metrics Section */}
       <div style={{ marginBottom: 24 }}>
-        <h4 style={{ margin: '0 0 12px 0', fontSize: '0.95rem', color: '#666' }}>
-          Metrics
-        </h4>
-        
-        <div style={{ marginBottom: 16, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          {['cpu_usage', 'memory_usage', 'network_in', 'network_out', 'disk_io', 'connections'].map((metric) => (
-            <button
-              key={metric}
-              onClick={() => setSelectedMetric(metric)}
-              style={{
-                padding: '6px 12px',
-                borderRadius: 4,
-                border: 'none',
-                background: selectedMetric === metric ? '#2d5a87' : '#e0e0e0',
-                color: selectedMetric === metric ? '#fff' : '#333',
-                fontSize: '0.8rem',
-                cursor: 'pointer',
-              }}
-            >
-              {metric.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}
-            </button>
-          ))}
-        </div>
+        <h4 style={{ margin: '0 0 12px 0', fontSize: '0.95rem', color: '#666' }}>Metrics</h4>
 
-        <div style={{ height: 250 }}>
-          <ResponsiveContainer>
-            <AreaChart data={getMetricData()}>
-              <defs>
-                <linearGradient id="colorCpu" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#2d5a87" stopOpacity={0.8} />
-                  <stop offset="95%" stopColor="#2d5a87" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="#e0e0e0" />
-              <XAxis dataKey="name" tick={{ fontSize: 10 }} />
-              <YAxis tick={{ fontSize: 10 }} />
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: '#fff',
-                  border: '1px solid #ddd',
-                  borderRadius: 4,
-                }}
-              />
-              <Legend />
-              <Area
-                type="monotone"
-                dataKey={selectedMetric}
-                stroke="#2d5a87"
-                fillOpacity={1}
-                fill="url(#colorCpu)"
-              />
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
+        {isLoading ? (
+          <div style={{ padding: 24, color: '#999' }}>Loading metrics...</div>
+        ) : seriesList.length === 0 ? (
+          <div style={{ padding: 24, color: '#999', textAlign: 'center' }}>
+            No live metric series returned. Configure VictoriaMetrics and verify ingestion.
+          </div>
+        ) : (
+          <>
+            <div style={{ marginBottom: 16, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {seriesList.map((s) => (
+                <button
+                  key={s.metric}
+                  onClick={() => setSelectedMetric(s.metric)}
+                  style={{
+                    padding: '6px 12px',
+                    borderRadius: 4,
+                    border: 'none',
+                    background: activeMetricName === s.metric ? '#2d5a87' : '#e0e0e0',
+                    color: activeMetricName === s.metric ? '#fff' : '#333',
+                    fontSize: '0.8rem',
+                    cursor: 'pointer',
+                  }}
+                >
+                  {s.metric}
+                </button>
+              ))}
+            </div>
+
+            <div style={{ height: 250 }}>
+              <ResponsiveContainer>
+                <AreaChart data={chartData}>
+                  <defs>
+                    <linearGradient id="colorMetric" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#2d5a87" stopOpacity={0.8} />
+                      <stop offset="95%" stopColor="#2d5a87" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e0e0e0" />
+                  <XAxis dataKey="time" tick={{ fontSize: 10 }} />
+                  <YAxis tick={{ fontSize: 10 }} />
+                  <Tooltip />
+                  <Legend />
+                  <Area
+                    type="monotone"
+                    dataKey={activeMetricName}
+                    stroke="#2d5a87"
+                    fillOpacity={1}
+                    fill="url(#colorMetric)"
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Logs Section */}
       <div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-          <h4 style={{ margin: 0, fontSize: '0.95rem', color: '#666' }}>
-            Recent Logs
-          </h4>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            marginBottom: 12,
+          }}
+        >
+          <h4 style={{ margin: 0, fontSize: '0.95rem', color: '#666' }}>Recent Logs</h4>
           <select
             value={logFilter}
             onChange={(e) => setLogFilter(e.target.value)}
             style={{ padding: '6px 12px', borderRadius: 4, border: '1px solid #ddd', fontSize: '0.8rem' }}
           >
-            {getLogLevels().map((level) => (
-              <option key={level} value={level}>
-                {level === 'all' ? 'All Levels' : level.charAt(0).toUpperCase() + level.slice(1)}
-              </option>
-            ))}
+            <option value="all">All Levels</option>
+            <option value="debug">Debug</option>
+            <option value="info">Info</option>
+            <option value="warn">Warn</option>
+            <option value="error">Error</option>
           </select>
         </div>
 
         <div style={{ height: 250, overflowY: 'auto' }}>
-          {filteredLogs.length === 0 ? (
+          {isLoading ? (
+            <div style={{ textAlign: 'center', padding: 24, color: '#999' }}>Loading logs...</div>
+          ) : filteredLogs.length === 0 ? (
             <div style={{ textAlign: 'center', padding: 24, color: '#999' }}>
-              No logs available
+              No live logs available. Configure Loki to stream log entries.
             </div>
           ) : (
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead style={{ position: 'sticky', top: 0, background: '#fff', zIndex: 1 }}>
                 <tr style={{ borderBottom: '2px solid #e0e0e0' }}>
-                  <th style={{ textAlign: 'left', padding: 8, fontSize: '0.8rem', color: '#666' }}>
-                    Time
-                  </th>
-                  <th style={{ textAlign: 'left', padding: 8, fontSize: '0.8rem', color: '#666' }}>
-                    Level
-                  </th>
-                  <th style={{ textAlign: 'left', padding: 8, fontSize: '0.8rem', color: '#666' }}>
-                    Service
-                  </th>
-                  <th style={{ textAlign: 'left', padding: 8, fontSize: '0.8rem', color: '#666' }}>
-                    Message
-                  </th>
+                  <th style={{ textAlign: 'left', padding: 8, fontSize: '0.8rem', color: '#666' }}>Time</th>
+                  <th style={{ textAlign: 'left', padding: 8, fontSize: '0.8rem', color: '#666' }}>Level</th>
+                  <th style={{ textAlign: 'left', padding: 8, fontSize: '0.8rem', color: '#666' }}>Service</th>
+                  <th style={{ textAlign: 'left', padding: 8, fontSize: '0.8rem', color: '#666' }}>Message</th>
                 </tr>
               </thead>
               <tbody>
@@ -240,16 +202,14 @@ export const MonitoringDashboard: React.FC = () => {
                           fontSize: '0.75rem',
                           fontWeight: 600,
                           textTransform: 'uppercase',
-                          background: getLogColors()[log.level] || '#ccc',
+                          background: LOG_COLORS[log.level] || '#ccc',
                         }}
                       >
                         {log.level}
                       </span>
                     </td>
                     <td style={{ padding: 8, fontSize: '0.85rem' }}>{log.service}</td>
-                    <td style={{ padding: 8, fontSize: '0.85rem', color: '#333' }}>
-                      {log.message}
-                    </td>
+                    <td style={{ padding: 8, fontSize: '0.85rem', color: '#333' }}>{log.message}</td>
                   </tr>
                 ))}
               </tbody>

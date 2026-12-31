@@ -91,14 +91,11 @@ func (h *usersHandler) handleUsers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *usersHandler) handleAuth(w http.ResponseWriter, r *http.Request) {
-	switch r.Method {
-	case http.MethodPost:
-		h.authenticate(w, r)
-	case http.MethodGet:
-		h.getAuthToken(w, r)
-	default:
+	if r.Method != http.MethodPost {
 		h.sendError(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
 	}
+	h.authenticate(w, r)
 }
 
 func (h *usersHandler) createUser(w http.ResponseWriter, r *http.Request) {
@@ -257,18 +254,6 @@ func (h *usersHandler) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		"user_id":       pair.UserID,
 		"role":          pair.Role,
 	})
-}
-
-func (h *usersHandler) getAuthToken(w http.ResponseWriter, r *http.Request) {
-	// Get auth token for the current user
-	token, err := h.userRepo.GetAuthToken(r.Context())
-	if err != nil {
-		h.sendError(w, "failed to get auth token", http.StatusInternalServerError)
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"auth_token": token})
 }
 
 func (h *usersHandler) sendError(w http.ResponseWriter, message string, status int) {

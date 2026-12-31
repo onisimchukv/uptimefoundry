@@ -24,6 +24,7 @@ frontend/node_modules/@next/swc-*/
 frontend/.next/
 frontend/.next/cache/
 frontend/out/
+*.tsbuildinfo
 
 # Credentials, keys, certificates, and secrets
 *.pem

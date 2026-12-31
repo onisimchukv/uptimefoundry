@@ -45,7 +45,7 @@ Versions follow [Semantic Versioning](https://semver.org/).
 #### Security & Repository Hardening
 - Product and repository renamed from **ForgeOps** through **OpsFoundry** to **UptimeFoundry**
 - Canonical module and repository URL: `github.com/onisimchukv/uptimefoundry`
-- MIT License (`LICENSE`)
+- Apache 2.0 License (`LICENSE`)
 - `SECURITY.md` with private vulnerability reporting guidance
 - `CONTRIBUTING.md` with DCO sign-off requirement
 - `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1)

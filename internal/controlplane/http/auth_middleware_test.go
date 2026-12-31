@@ -242,6 +242,13 @@ func TestUsersAndAgentsHandlers(t *testing.T) {
 		t.Fatalf("expected 64-char random hex token, got %q", loginResp.User.AuthToken)
 	}
 
+	// GET /api/v1/users/auth must be rejected (never leak stored tokens without login)
+	rec = httptest.NewRecorder()
+	uHandler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/users/auth", nil))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("expected 405 for GET /api/v1/users/auth, got %d", rec.Code)
+	}
+
 	aRepo := &mockAgentRepo{agents: make(map[string]*models.Agent)}
 	aHandler := NewAgentsHandler(aRepo)
 	aBody, _ := json.Marshal(AgentCreateRequest{
