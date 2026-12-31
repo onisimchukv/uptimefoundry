@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -340,6 +341,12 @@ func TestActuator_FullPipeline_ValidTask(t *testing.T) {
 	}
 	SignTaskHMAC(&task, key)
 
+	exec := &SystemExecutor{
+		CommandRunner: func(ctx context.Context, name string, args ...string) (string, error) {
+			return "restarted " + strings.Join(args, " "), nil
+		},
+	}
+
 	act := NewActuator(
 		ActuatorConfig{
 			AllowedActions: map[string]bool{
@@ -348,7 +355,7 @@ func TestActuator_FullPipeline_ValidTask(t *testing.T) {
 			},
 		},
 		NewHMACVerifier(key),
-		NewSystemExecutor(),
+		exec,
 		NewAuditLogger(&auditBuf),
 		logger,
 	)
@@ -621,5 +628,24 @@ func TestFileAuditLogger_ResumesChain(t *testing.T) {
 	}
 	if rec2.Sequence != 2 || rec2.PrevRecordHash != rec1.RecordHash {
 		t.Fatalf("expected resumed sequence 2 linked to %s, got seq=%d prev=%s", rec1.RecordHash, rec2.Sequence, rec2.PrevRecordHash)
+	}
+}
+
+func TestSystemExecutor_NoSilentFakeSuccess(t *testing.T) {
+	if runtime.GOOS == "linux" {
+		t.Skip("non-linux fail-closed check")
+	}
+	exec := NewSystemExecutor()
+	_, err := exec.Execute(context.Background(), SignedActionTask{
+		TaskID:     "no-fake-01",
+		ActionType: "restart_service",
+		Target:     "nginx.service",
+		DryRun:     false,
+	})
+	if err == nil {
+		t.Fatal("expected live command execution to fail loudly outside linux instead of returning fake success")
+	}
+	if !strings.Contains(err.Error(), "only supported on linux") {
+		t.Fatalf("unexpected error: %v", err)
 	}
 }

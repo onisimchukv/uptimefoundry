@@ -34,11 +34,19 @@ type IngestionService struct {
 	ca              *CA
 	resourceRepo    ports.ResourceRepository
 	remediationRepo ports.RemediationRepository
+	taskStore       TaskStore
 	activeAgents    map[string]*ActiveAgent
 	pendingTasks    map[string][]*protocol.TaskPayload
 	remotePolicy    *protocol.PolicyPayload
 	logger          *slog.Logger
 	mu              sync.RWMutex
+}
+
+// SetTaskStore attaches a persistent TaskStore (PostgreSQL) for queued tasks and active agent heartbeats.
+func (s *IngestionService) SetTaskStore(store TaskStore) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.taskStore = store
 }
 
 // NewIngestionService creates a new agent ingestion coordinator.
@@ -71,22 +79,32 @@ func (s *IngestionService) HandleMessage(ctx context.Context, msg *protocol.Agen
 		AckClass:    msg.Class,
 	}
 
-	// Attach next pending operational task for this agent if available
-	s.mu.Lock()
-	if tasks, ok := s.pendingTasks[msg.AgentID]; ok && len(tasks) > 0 {
-		resp.Task = tasks[0]
-		s.pendingTasks[msg.AgentID] = tasks[1:]
-		if len(s.pendingTasks[msg.AgentID]) == 0 {
-			delete(s.pendingTasks, msg.AgentID)
+	// Attach next pending operational task addressed specifically to this agent (never steal another agent's task).
+	s.mu.RLock()
+	store := s.taskStore
+	s.mu.RUnlock()
+
+	if store != nil {
+		task, err := store.ClaimNextTask(ctx, msg.AgentID, time.Now().UTC())
+		if err != nil {
+			s.logger.Warn("failed to claim next pending task from store",
+				slog.String("agent_id", msg.AgentID),
+				slog.Any("error", err),
+			)
+		} else if task != nil {
+			resp.Task = task
 		}
-	} else if tasks, ok := s.pendingTasks["default"]; ok && len(tasks) > 0 {
-		resp.Task = tasks[0]
-		s.pendingTasks["default"] = tasks[1:]
-		if len(s.pendingTasks["default"]) == 0 {
-			delete(s.pendingTasks, "default")
+	} else {
+		s.mu.Lock()
+		if tasks, ok := s.pendingTasks[msg.AgentID]; ok && len(tasks) > 0 {
+			resp.Task = tasks[0]
+			s.pendingTasks[msg.AgentID] = tasks[1:]
+			if len(s.pendingTasks[msg.AgentID]) == 0 {
+				delete(s.pendingTasks, msg.AgentID)
+			}
 		}
+		s.mu.Unlock()
 	}
-	s.mu.Unlock()
 
 	switch msg.Class {
 	case protocol.ClassRegister:
@@ -118,15 +136,22 @@ func (s *IngestionService) handleRegister(ctx context.Context, msg *protocol.Age
 		return nil, fmt.Errorf("missing register payload")
 	}
 
-	s.mu.Lock()
-	s.activeAgents[msg.AgentID] = &ActiveAgent{
+	agentState := &ActiveAgent{
 		AgentID:      msg.AgentID,
 		LastSeen:     time.Now().UTC(),
 		Capabilities: reg.Capabilities,
 		HealthStatus: "registered",
 	}
+	s.mu.Lock()
+	s.activeAgents[msg.AgentID] = agentState
 	policy := s.remotePolicy
+	store := s.taskStore
 	s.mu.Unlock()
+	if store != nil {
+		if err := store.UpsertActiveAgent(ctx, agentState); err != nil {
+			s.logger.Warn("failed to persist registered agent state", slog.String("agent_id", msg.AgentID), slog.Any("error", err))
+		}
+	}
 
 	s.logger.Info("agent registered successfully",
 		slog.String("agent_id", msg.AgentID),
@@ -145,6 +170,7 @@ func (s *IngestionService) handleHeartbeat(ctx context.Context, msg *protocol.Ag
 		return resp, nil
 	}
 
+	var agentState *ActiveAgent
 	s.mu.Lock()
 	if agent, ok := s.activeAgents[msg.AgentID]; ok {
 		agent.LastSeen = time.Now().UTC()
@@ -153,8 +179,26 @@ func (s *IngestionService) handleHeartbeat(ctx context.Context, msg *protocol.Ag
 		agent.DropCounters = hb.DropCounters
 		agent.WALBytes = hb.WALBytes
 		agent.ShedLevel = hb.ShedLevel
+		agentState = agent
+	} else {
+		agentState = &ActiveAgent{
+			AgentID:      msg.AgentID,
+			LastSeen:     time.Now().UTC(),
+			Tier:         hb.CurrentTier,
+			HealthStatus: hb.HealthStatus,
+			DropCounters: hb.DropCounters,
+			WALBytes:     hb.WALBytes,
+			ShedLevel:    hb.ShedLevel,
+		}
+		s.activeAgents[msg.AgentID] = agentState
 	}
+	store := s.taskStore
 	s.mu.Unlock()
+	if store != nil {
+		if err := store.UpsertActiveAgent(ctx, agentState); err != nil {
+			s.logger.Warn("failed to persist agent heartbeat", slog.String("agent_id", msg.AgentID), slog.Any("error", err))
+		}
+	}
 
 	s.logger.Debug("received agent heartbeat",
 		slog.String("agent_id", msg.AgentID),
@@ -212,7 +256,7 @@ func (s *IngestionService) handleFlow(ctx context.Context, msg *protocol.AgentMe
 	now := time.Now().UTC()
 	for _, edge := range flow.Edges {
 		rel := &models.Relationship{
-			ID:               uuid.NewMD5(uuid.NameSpaceDNS, []byte(edge.SourceWorkload+":"+edge.DestWorkload+":"+edge.Protocol)).String(),
+			ID:               uuid.NewSHA1(uuid.NameSpaceDNS, []byte(edge.SourceWorkload+":"+edge.DestWorkload+":"+edge.Protocol)).String(),
 			SourceResourceID: edge.SourceWorkload,
 			TargetResourceID: edge.DestWorkload,
 			RelationshipType: models.RelConnectsTo,
@@ -256,7 +300,7 @@ func (s *IngestionService) handleCertRenew(ctx context.Context, msg *protocol.Ag
 		return nil, fmt.Errorf("missing cert renew payload")
 	}
 
-	certPEM, expiresAt, err := s.ca.RenewCertificate(msg.AgentID, renewReq.HostFingerprint, renewReq.CSR)
+	certPEM, expiresAt, err := s.ca.RenewCertificateContext(ctx, msg.AgentID, renewReq.HostFingerprint, renewReq.CSR)
 	if err != nil {
 		return nil, fmt.Errorf("certificate renewal failed: %w", err)
 	}
@@ -277,8 +321,17 @@ func (s *IngestionService) handleCertRenew(ctx context.Context, msg *protocol.Ag
 // ActiveAgents returns a snapshot of connected agents and their health.
 func (s *IngestionService) ActiveAgents() []*ActiveAgent {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
+	store := s.taskStore
+	s.mu.RUnlock()
 
+	if store != nil {
+		if list, err := store.ListActiveAgents(context.Background()); err == nil {
+			return list
+		}
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	var list []*ActiveAgent
 	for _, a := range s.activeAgents {
 		list = append(list, a)
@@ -294,33 +347,47 @@ func (s *IngestionService) SetRemediationRepo(repo ports.RemediationRepository) 
 }
 
 // QueueTask enqueues a signed operational task for delivery to the designated agent.
-// If agentID is empty or "default", it routes to the first active registered agent.
-// Returns the resolved agentID.
+// Returns the resolved target agentID (empty string if no target agent is specified or known).
 func (s *IngestionService) QueueTask(agentID string, task *protocol.TaskPayload) string {
+	resolved, _ := s.QueueTaskContext(context.Background(), agentID, task)
+	return resolved
+}
+
+// QueueTaskContext enqueues a signed operational task and persists it when a TaskStore is attached.
+func (s *IngestionService) QueueTaskContext(ctx context.Context, agentID string, task *protocol.TaskPayload) (string, error) {
 	if task == nil {
-		return ""
+		return "", nil
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	targetID := agentID
-	if targetID == "" || targetID == "default" {
+	if targetID == "" {
 		for id := range s.activeAgents {
 			targetID = id
 			break
 		}
 	}
+	store := s.taskStore
 	if targetID == "" {
-		targetID = "default"
+		s.mu.Unlock()
+		return "", errors.New("no target agent specified or registered")
+	}
+	if store == nil {
+		s.pendingTasks[targetID] = append(s.pendingTasks[targetID], task)
+	}
+	s.mu.Unlock()
+
+	if store != nil {
+		if err := store.EnqueueTask(ctx, targetID, task); err != nil {
+			return "", err
+		}
 	}
 
-	s.pendingTasks[targetID] = append(s.pendingTasks[targetID], task)
 	s.logger.Info("enqueued operational task for agent",
 		slog.String("target_agent", targetID),
 		slog.String("task_id", task.TaskID),
 		slog.String("task_type", task.TaskType),
 	)
-	return targetID
+	return targetID, nil
 }
 
 func (s *IngestionService) handleTaskResult(ctx context.Context, msg *protocol.AgentMessage, resp *protocol.ServerMessage) (*protocol.ServerMessage, error) {
@@ -340,7 +407,22 @@ func (s *IngestionService) handleTaskResult(ctx context.Context, msg *protocol.A
 
 	s.mu.RLock()
 	remRepo := s.remediationRepo
+	store := s.taskStore
 	s.mu.RUnlock()
+
+	if store != nil {
+		success := taskRes.Success && taskRes.Status != "failed" && taskRes.ErrorMessage == ""
+		completedAt := taskRes.CompletedAt
+		if completedAt.IsZero() {
+			completedAt = time.Now().UTC()
+		}
+		if err := store.CompleteTask(ctx, taskRes.TaskID, success, taskRes.ErrorMessage, completedAt); err != nil {
+			s.logger.Error("failed to update persisted task status",
+				slog.String("task_id", taskRes.TaskID),
+				slog.Any("error", err),
+			)
+		}
+	}
 
 	if remRepo != nil {
 		resData := map[string]any{

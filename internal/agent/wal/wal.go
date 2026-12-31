@@ -10,11 +10,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/onisimchukv/uptimefoundry/internal/agent/protocol"
 )
+
+const activeSegmentName = "active.seg"
 
 // Record wraps an AgentMessage with sequence and cryptographic integrity checksum.
 type Record struct {
@@ -55,7 +58,61 @@ func New(dir string, maxMB int) (*WAL, error) {
 		dropCounters: make(map[protocol.MessageClass]uint64),
 	}
 
+	// Recover unacknowledged records from disk segment if present.
+	if err := w.recoverLocked(); err != nil {
+		return nil, fmt.Errorf("recover wal segment: %w", err)
+	}
+
 	return w, nil
+}
+
+func (w *WAL) segmentPath() string {
+	return filepath.Join(w.dir, activeSegmentName)
+}
+
+func (w *WAL) recoverLocked() error {
+	segPath := w.segmentPath()
+	records, err := ReadSegment(segPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+
+	for _, rec := range records {
+		var msg protocol.AgentMessage
+		if err := json.Unmarshal(rec.Data, &msg); err != nil {
+			continue
+		}
+		w.queue = append(w.queue, &msg)
+		w.currentBytes += int64(len(rec.Data))
+		if msg.Sequence > w.currentSeq {
+			w.currentSeq = msg.Sequence
+		}
+	}
+	return nil
+}
+
+func (w *WAL) persistLocked() error {
+	records := make([]*Record, 0, len(w.queue))
+	for _, msg := range w.queue {
+		data, err := json.Marshal(msg)
+		if err != nil {
+			return err
+		}
+		records = append(records, &Record{
+			Sequence:  msg.Sequence,
+			Class:     msg.Class,
+			Data:      data,
+			Timestamp: msg.Timestamp,
+		})
+	}
+	tmpPath := w.segmentPath() + ".tmp"
+	if err := WriteSegment(tmpPath, records); err != nil {
+		return err
+	}
+	return os.Rename(tmpPath, w.segmentPath())
 }
 
 // Push appends a message to the WAL, applying priority queueing and backpressure shedding.
@@ -80,7 +137,7 @@ func (w *WAL) Push(msg *protocol.AgentMessage) error {
 	if msg.Class == protocol.ClassRegister || msg.Class == protocol.ClassHeartbeat || msg.Class == protocol.ClassTask {
 		w.queue = append(w.queue, msg)
 		w.currentBytes += recordSize
-		return nil
+		return w.persistLocked()
 	}
 
 	// Class 5: MetricBatch dropped at >= 90%
@@ -100,7 +157,7 @@ func (w *WAL) Push(msg *protocol.AgentMessage) error {
 	w.queue = append(w.queue, msg)
 	w.currentBytes += recordSize
 
-	return nil
+	return w.persistLocked()
 }
 
 // Peek retrieves up to maxItems unacknowledged messages without removing them.
@@ -143,6 +200,7 @@ func (w *WAL) Acknowledge(class protocol.MessageClass, ackSequence uint64) {
 	if w.currentBytes < 0 {
 		w.currentBytes = 0
 	}
+	_ = w.persistLocked()
 }
 
 // Stats returns the current WAL size, unacknowledged count, and drop statistics.

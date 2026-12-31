@@ -46,21 +46,93 @@ const client: AxiosInstance = axios.create({
 });
 
 // Request interceptor for auth token
-let accessToken: string | null = null;
+const ACCESS_TOKEN_KEY = 'uptimefoundry_access_token';
+const REFRESH_TOKEN_KEY = 'uptimefoundry_refresh_token';
 
-export function setAuthToken(token: string): void {
+let accessToken: string | null = null;
+let refreshToken: string | null = null;
+let refreshInFlight: Promise<string | null> | null = null;
+let onUnauthorizedHandler: (() => void) | null = null;
+
+export function setOnUnauthorizedHandler(handler: (() => void) | null): void {
+  onUnauthorizedHandler = handler;
+}
+
+export function setAuthToken(token: string, nextRefreshToken?: string): void {
   accessToken = token;
   client.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+  if (nextRefreshToken !== undefined) {
+    refreshToken = nextRefreshToken;
+  }
+  if (typeof window !== 'undefined') {
+    window.sessionStorage.setItem(ACCESS_TOKEN_KEY, token);
+    if (nextRefreshToken) {
+      window.sessionStorage.setItem(REFRESH_TOKEN_KEY, nextRefreshToken);
+    }
+  }
   wsClient.setTicketProvider(async () => {
     const ticket = await requestWSTicket();
     return ticket;
   });
 }
 
+export function restoreAuthSession(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const storedAccess = window.sessionStorage.getItem(ACCESS_TOKEN_KEY);
+  const storedRefresh = window.sessionStorage.getItem(REFRESH_TOKEN_KEY);
+  if (storedRefresh) {
+    refreshToken = storedRefresh;
+  }
+  if (storedAccess) {
+    setAuthToken(storedAccess, storedRefresh ?? undefined);
+    return true;
+  }
+  return false;
+}
+
 export function clearAuthToken(): void {
   accessToken = null;
+  refreshToken = null;
   delete client.defaults.headers.common['Authorization'];
   wsClient.setTicketProvider(null);
+  if (typeof window !== 'undefined') {
+    window.sessionStorage.removeItem(ACCESS_TOKEN_KEY);
+    window.sessionStorage.removeItem(REFRESH_TOKEN_KEY);
+  }
+}
+
+async function tryRefreshAccessToken(): Promise<string | null> {
+  if (!refreshToken && typeof window !== 'undefined') {
+    refreshToken = window.sessionStorage.getItem(REFRESH_TOKEN_KEY);
+  }
+  if (!refreshToken) {
+    return null;
+  }
+  if (refreshInFlight) {
+    return refreshInFlight;
+  }
+  refreshInFlight = (async () => {
+    try {
+      const resp = await axios.post<{ auth_token?: string; access_token?: string; refresh_token?: string }>(
+        `${API_BASE_URL}/users/refresh`,
+        { refresh_token: refreshToken },
+        { headers: { 'Content-Type': 'application/json' } }
+      );
+      const nextAccess = resp.data?.auth_token || resp.data?.access_token;
+      if (!nextAccess) {
+        return null;
+      }
+      setAuthToken(nextAccess, resp.data?.refresh_token);
+      return nextAccess;
+    } catch {
+      return null;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+  return refreshInFlight;
 }
 
 export async function requestWSTicket(): Promise<string | null> {
@@ -82,23 +154,35 @@ client.interceptors.request.use(
   }
 );
 
-// Response interceptor for error handling
+// Response interceptor for error handling & single-retry JWT refresh
 client.interceptors.response.use(
   (response: AxiosResponse) => response.data,
-  (error) => {
+  async (error) => {
     const response = error.response;
-    if (response?.status === 401) {
-      // Token expired, clear and redirect to login
+    const originalRequest = error.config as (InternalAxiosRequestConfig & { _retry?: boolean }) | undefined;
+    const requestUrl = originalRequest?.url || '';
+    const isAuthEndpoint = requestUrl.includes('/users/auth') || requestUrl.includes('/users/refresh');
+
+    if (response?.status === 401 && originalRequest && !originalRequest._retry && !isAuthEndpoint) {
+      originalRequest._retry = true;
+      const newToken = await tryRefreshAccessToken();
+      if (newToken) {
+        originalRequest.headers['Authorization'] = `Bearer ${newToken}`;
+        return client(originalRequest);
+      }
+    }
+
+    if (response?.status === 401 && !isAuthEndpoint) {
       clearAuthToken();
-      if (typeof window !== 'undefined') {
-        window.location.href = '/login';
+      if (onUnauthorizedHandler) {
+        onUnauthorizedHandler();
       }
     }
     return Promise.reject({
       success: false,
       error: {
         code: response?.status.toString() || 'NETWORK_ERROR',
-        message: response?.data?.message || error.message || 'Request failed',
+        message: response?.data?.message || response?.data?.error || error.message || 'Request failed',
         details: response?.data?.details,
         requestId: response?.headers?.['x-request-id'],
       },
@@ -337,11 +421,18 @@ export async function rejectAction(
   actionId: string,
   reason: string
 ): Promise<ApiResponse<ActionsResponse>> {
-  const data = await client.post<unknown, ActionsResponse>(`/actions/${actionId}/reject`, { reason });
+  const data = await client.post<unknown, ActionsResponse>('/remediations/reject', { id: actionId, reason });
   return { success: true, data, timestamp: new Date().toISOString() };
 }
 
 // ============ Remediation API ============
+
+export async function listRemediations(
+  params?: { status?: string; limit?: number; offset?: number }
+): Promise<ApiResponse<RemediationAction[]>> {
+  const data = await client.get<unknown, RemediationAction[]>('/remediations', { params });
+  return { success: true, data: Array.isArray(data) ? data : [], timestamp: new Date().toISOString() };
+}
 
 export async function getRemediation(
   remediationId: string
@@ -357,7 +448,8 @@ export async function executeRemediation(
   targetId?: string,
   mode: 'single' | 'all' = 'all'
 ): Promise<ApiResponse<RemediationAction>> {
-  const data = await client.post<unknown, RemediationAction>(`/remediation/${remediationId}/execute`, {
+  const data = await client.post<unknown, RemediationAction>('/remediations/approve', {
+    id: remediationId,
     targetId,
     mode,
   });
@@ -367,7 +459,9 @@ export async function executeRemediation(
 export async function cancelRemediation(
   remediationId: string
 ): Promise<ApiResponse<RemediationAction>> {
-  const data = await client.post<unknown, RemediationAction>(`/remediation/${remediationId}/cancel`);
+  const data = await client.post<unknown, RemediationAction>('/remediations/cancel', {
+    id: remediationId,
+  });
   return { success: true, data, timestamp: new Date().toISOString() };
 }
 
@@ -446,7 +540,9 @@ export async function getDashboard(): Promise<ApiResponse<DashboardResponse>> {
 // Create and export API object for namespace-style imports
 export const api = {
   setAuthToken,
+  restoreAuthSession,
   clearAuthToken,
+  setOnUnauthorizedHandler,
   requestWSTicket,
   getTopology,
   getTopologyStream,
@@ -464,6 +560,7 @@ export const api = {
   initiateAction,
   approveAction,
   rejectAction,
+  listRemediations,
   getRemediation,
   executeRemediation,
   cancelRemediation,

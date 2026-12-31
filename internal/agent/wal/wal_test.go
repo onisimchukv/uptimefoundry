@@ -81,3 +81,47 @@ func TestSegmentDiskReadWrite(t *testing.T) {
 		t.Fatalf("unexpected record data: %s", string(readBack[0].Data))
 	}
 }
+
+func TestWALPersistenceAcrossReopen(t *testing.T) {
+	tempDir := t.TempDir()
+
+	w1, err := New(tempDir, 1)
+	if err != nil {
+		t.Fatalf("failed to create wal: %v", err)
+	}
+	if err := w1.Push(&protocol.AgentMessage{
+		Class:     protocol.ClassHeartbeat,
+		Heartbeat: &protocol.HeartbeatPayload{HealthStatus: "healthy"},
+	}); err != nil {
+		t.Fatalf("push heartbeat: %v", err)
+	}
+	if err := w1.Push(&protocol.AgentMessage{
+		Class:     protocol.ClassInventory,
+		Inventory: &protocol.InventoryDeltaPayload{},
+	}); err != nil {
+		t.Fatalf("push inventory: %v", err)
+	}
+	w1.Acknowledge(protocol.ClassHeartbeat, 1)
+
+	// Re-open from the same directory; only unacknowledged inventory message (seq 2) must remain.
+	w2, err := New(tempDir, 1)
+	if err != nil {
+		t.Fatalf("failed to reopen wal: %v", err)
+	}
+	recovered := w2.Peek(10)
+	if len(recovered) != 1 {
+		t.Fatalf("expected 1 recovered record, got %d", len(recovered))
+	}
+	if recovered[0].Class != protocol.ClassInventory || recovered[0].Sequence != 2 {
+		t.Fatalf("unexpected recovered record: class=%s seq=%d", recovered[0].Class, recovered[0].Sequence)
+	}
+
+	// Next push must continue sequence numbering past 2.
+	next := &protocol.AgentMessage{Class: protocol.ClassHeartbeat, Heartbeat: &protocol.HeartbeatPayload{HealthStatus: "ok"}}
+	if err := w2.Push(next); err != nil {
+		t.Fatalf("push after reopen: %v", err)
+	}
+	if next.Sequence != 3 {
+		t.Fatalf("expected sequence 3 after reopen, got %d", next.Sequence)
+	}
+}

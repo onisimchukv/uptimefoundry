@@ -1,9 +1,11 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../lib/api';
 import type { Investigation } from '../types';
+
+type LocalActionState = 'approved' | 'rejected' | 'info_requested';
 
 export const AIInvestigationViewer: React.FC = () => {
   // Fetch investigations using React Query
@@ -16,15 +18,18 @@ export const AIInvestigationViewer: React.FC = () => {
     staleTime: 5000,
     refetchInterval: 5000,
   });
-  const [showFullAnalysis, setShowFullAnalysis] = useState(false);
+  const [expandedInvestigationId, setExpandedInvestigationId] = useState<string | null>(null);
   const [confidenceThreshold, setConfidenceThreshold] = useState(0.7);
+  const [localActionState, setLocalActionState] = useState<Record<string, LocalActionState>>({});
 
   const investigations = investigationsData?.investigations || [];
   const activeInvestigation = investigations.find(inv => inv.status === 'complete' || inv.status === 'analyzing');
-
-  useEffect(() => {
-    setShowFullAnalysis(false);
-  }, [activeInvestigation]);
+  const showFullAnalysis = activeInvestigation ? expandedInvestigationId === activeInvestigation.id : false;
+  const activeActionState = activeInvestigation ? localActionState[activeInvestigation.id] : undefined;
+  const toggleFullAnalysis = () => {
+    if (!activeInvestigation) return;
+    setExpandedInvestigationId(prev => (prev === activeInvestigation.id ? null : activeInvestigation.id));
+  };
 
   if (error) {
     return (
@@ -151,7 +156,7 @@ export const AIInvestigationViewer: React.FC = () => {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
               <h4 style={{ margin: 0, fontSize: '0.95rem', color: '#666' }}>Evidence</h4>
               <button
-                onClick={() => setShowFullAnalysis(!showFullAnalysis)}
+                onClick={toggleFullAnalysis}
                 style={{
                   padding: '6px 12px',
                   borderRadius: 4,
@@ -203,7 +208,7 @@ export const AIInvestigationViewer: React.FC = () => {
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                 <h4 style={{ margin: 0, fontSize: '0.95rem', color: '#666' }}>Full Analysis</h4>
                 <button
-                  onClick={() => setShowFullAnalysis(!showFullAnalysis)}
+                  onClick={toggleFullAnalysis}
                   style={{
                     padding: '6px 12px',
                     borderRadius: 4,
@@ -252,7 +257,9 @@ export const AIInvestigationViewer: React.FC = () => {
           {/* Action Buttons */}
           <div style={{ display: 'flex', gap: 8, marginTop: 24, paddingTop: 24, borderTop: '1px solid #e0e0e0' }}>
             <button
-              onClick={() => activeInvestigation.approved = true}
+              onClick={() => {
+                setLocalActionState(prev => ({ ...prev, [activeInvestigation.id]: 'approved' }));
+              }}
               style={{
                 flex: 1,
                 padding: '12px 16px',
@@ -268,11 +275,14 @@ export const AIInvestigationViewer: React.FC = () => {
                 justifyContent: 'center',
                 gap: 8,
               }}
+              disabled={activeActionState === 'approved' || activeInvestigation.approved}
             >
-              ✅ Approve Remediation
+              {activeActionState === 'approved' || activeInvestigation.approved ? '✅ Approved' : '✅ Approve Remediation'}
             </button>
             <button
-              onClick={() => activeInvestigation.rejected = true}
+              onClick={() => {
+                setLocalActionState(prev => ({ ...prev, [activeInvestigation.id]: 'rejected' }));
+              }}
               style={{
                 flex: 1,
                 padding: '12px 16px',
@@ -288,12 +298,13 @@ export const AIInvestigationViewer: React.FC = () => {
                 justifyContent: 'center',
                 gap: 8,
               }}
+              disabled={activeActionState === 'rejected' || activeInvestigation.rejected}
             >
-              ❌ Reject
+              {activeActionState === 'rejected' || activeInvestigation.rejected ? '❌ Rejected' : '❌ Reject'}
             </button>
             <button
               onClick={() => {
-                activeInvestigation.requestingMoreInfo = true;
+                setLocalActionState(prev => ({ ...prev, [activeInvestigation.id]: 'info_requested' }));
               }}
               style={{
                 padding: '12px 16px',
@@ -304,9 +315,9 @@ export const AIInvestigationViewer: React.FC = () => {
                 cursor: 'pointer',
                 fontWeight: 600,
               }}
-              disabled={activeInvestigation.requestingMoreInfo}
+              disabled={activeActionState === 'info_requested' || activeInvestigation.requestingMoreInfo}
             >
-              {activeInvestigation.requestingMoreInfo ? 'Requesting Info...' : '🔍 Request More Info'}
+              {activeActionState === 'info_requested' || activeInvestigation.requestingMoreInfo ? 'Requesting Info...' : '🔍 Request More Info'}
             </button>
           </div>
 

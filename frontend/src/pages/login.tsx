@@ -27,18 +27,19 @@ export default function LoginPage() {
 
       const body = (await resp.json().catch(() => ({}))) as {
         error?: string;
+        auth_token?: string;
+        access_token?: string;
+        refresh_token?: string;
         user?: { auth_token?: string };
       };
 
-      if (!resp.ok || !body.user?.auth_token) {
+      const token = body.user?.auth_token || body.auth_token || body.access_token;
+      if (!resp.ok || !token) {
         setError(body.error || 'Invalid email or password');
         return;
       }
 
-      setAuthToken(body.user.auth_token);
-      if (typeof window !== 'undefined') {
-        window.sessionStorage.setItem('uptimefoundry_access_token', body.user.auth_token);
-      }
+      setAuthToken(token, body.refresh_token);
       await router.push('/');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to reach control plane');

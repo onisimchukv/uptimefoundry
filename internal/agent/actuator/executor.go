@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"regexp"
-	"strings"
 )
 
 var validTargetPattern = regexp.MustCompile(`^[a-zA-Z0-9_\-\.:@]+$`)
@@ -60,6 +59,5 @@ func (e *SystemExecutor) runCommand(ctx context.Context, cmd string, args ...str
 		return e.CommandRunner(ctx, cmd, args...)
 	}
 
-	// Default safe fallback if running outside live Linux environment
-	return fmt.Sprintf("executed %s %s", cmd, strings.Join(args, " ")), nil
+	return defaultCommandRunner(ctx, cmd, args...)
 }

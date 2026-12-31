@@ -11,6 +11,7 @@ type ProbeStatus string
 
 const (
 	StatusActive            ProbeStatus = "active"
+	StatusNoProbesLoaded    ProbeStatus = "no_probes_loaded"
 	StatusKernelUnsupported ProbeStatus = "kernel_unsupported"
 	StatusDisabled          ProbeStatus = "disabled"
 	StatusError             ProbeStatus = "error"

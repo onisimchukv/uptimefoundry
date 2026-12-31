@@ -22,10 +22,10 @@ func TestEBPFManagerLifecycle(t *testing.T) {
 		t.Fatalf("unexpected start error: %v", err)
 	}
 
-	// Status will either be StatusActive (if running on a Linux kernel with BTF)
-	// or StatusKernelUnsupported (on non-Linux or without BTF)
+	// Status will either be StatusNoProbesLoaded (if running on a Linux kernel with BTF
+	// but no compiled BPF programs attached) or StatusKernelUnsupported (on non-Linux / no BTF).
 	status := mgr.Status()
-	if status != StatusActive && status != StatusKernelUnsupported {
+	if status != StatusNoProbesLoaded && status != StatusKernelUnsupported {
 		t.Fatalf("unexpected probe status: %s", status)
 	}
 

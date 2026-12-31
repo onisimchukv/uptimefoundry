@@ -18,6 +18,23 @@ export const TopologyGraph: React.FC = () => {
     refetchInterval: 3000,
   });
 
+  const fgRef = useRef<any>(null);
+  const [dimensions, setDimensions] = useState({ width: 0, height: 0 });
+
+  useEffect(() => {
+    const handleResize = () => {
+      if (fgRef.current) {
+        fgRef.current.width = window.innerWidth;
+        fgRef.current.height = window.innerHeight;
+      }
+      setDimensions({ width: window.innerWidth, height: window.innerHeight });
+    };
+
+    handleResize();
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
   if (isLoading) {
     return (
       <div className="card">
@@ -38,22 +55,6 @@ export const TopologyGraph: React.FC = () => {
       </div>
     );
   }
-  const fgRef = useRef<any>(null);
-  const [dimensions, setDimensions] = useState({ width: 0, height: 0 });
-
-  useEffect(() => {
-    const handleResize = () => {
-      if (fgRef.current) {
-        fgRef.current.width = window.innerWidth;
-        fgRef.current.height = window.innerHeight;
-      }
-      setDimensions({ width: window.innerWidth, height: window.innerHeight });
-    };
-
-    handleResize();
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, []);
 
   const nodeColor = (node: Node) => {
     switch (node.type) {

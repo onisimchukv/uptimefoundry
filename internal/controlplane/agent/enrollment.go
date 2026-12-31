@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -13,6 +14,8 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -33,10 +36,87 @@ type CA struct {
 	cert        *x509.Certificate
 	key         *ecdsa.PrivateKey
 	certPEM     []byte
+	store       CAStore
 	tokens      map[string]*EnrollmentToken
 	enrolled    map[string]string // agent_id -> host_fingerprint (clone detection)
 	activeCerts map[string]string // serial -> agent_id
+	revoked     map[string]time.Time
 	mu          sync.Mutex
+}
+
+// SetStore attaches a persistent CAStore (PostgreSQL) for tokens, enrolled fingerprints, certs, and revocations.
+func (ca *CA) SetStore(store CAStore) {
+	ca.mu.Lock()
+	defer ca.mu.Unlock()
+	ca.store = store
+}
+
+// LoadOrCreateCA loads a persistent ECDSA Root CA from certPath/keyPath, or generates and saves a new pair.
+func LoadOrCreateCA(certPath, keyPath string) (*CA, error) {
+	if certPath == "" || keyPath == "" {
+		return NewCA()
+	}
+
+	certPEM, certErr := os.ReadFile(certPath)
+	keyPEM, keyErr := os.ReadFile(keyPath)
+	if certErr == nil && keyErr == nil {
+		certBlock, _ := pem.Decode(certPEM)
+		if certBlock == nil || certBlock.Type != "CERTIFICATE" {
+			return nil, fmt.Errorf("invalid CA certificate PEM in %s", certPath)
+		}
+		cert, err := x509.ParseCertificate(certBlock.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("parse CA certificate: %w", err)
+		}
+		keyBlock, _ := pem.Decode(keyPEM)
+		if keyBlock == nil {
+			return nil, fmt.Errorf("invalid CA private key PEM in %s", keyPath)
+		}
+		key, err := x509.ParseECPrivateKey(keyBlock.Bytes)
+		if err != nil {
+			parsed, pkcs8Err := x509.ParsePKCS8PrivateKey(keyBlock.Bytes)
+			if pkcs8Err != nil {
+				return nil, fmt.Errorf("parse CA private key: %w", err)
+			}
+			var ok bool
+			key, ok = parsed.(*ecdsa.PrivateKey)
+			if !ok {
+				return nil, errors.New("CA private key must be ECDSA")
+			}
+		}
+		return &CA{
+			cert:        cert,
+			key:         key,
+			certPEM:     certPEM,
+			tokens:      make(map[string]*EnrollmentToken),
+			enrolled:    make(map[string]string),
+			activeCerts: make(map[string]string),
+			revoked:     make(map[string]time.Time),
+		}, nil
+	}
+
+	ca, err := NewCA()
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(certPath), 0700); err != nil {
+		return nil, fmt.Errorf("create CA cert dir: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(keyPath), 0700); err != nil {
+		return nil, fmt.Errorf("create CA key dir: %w", err)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(ca.key)
+	if err != nil {
+		return nil, fmt.Errorf("marshal CA key: %w", err)
+	}
+	keyOut := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+	if err := os.WriteFile(certPath, ca.certPEM, 0644); err != nil {
+		return nil, fmt.Errorf("write CA cert: %w", err)
+	}
+	if err := os.WriteFile(keyPath, keyOut, 0600); err != nil {
+		return nil, fmt.Errorf("write CA key: %w", err)
+	}
+	return ca, nil
 }
 
 // NewCA creates or initializes a control-plane Certificate Authority.
@@ -86,50 +166,78 @@ func NewCA() (*CA, error) {
 		tokens:      make(map[string]*EnrollmentToken),
 		enrolled:    make(map[string]string),
 		activeCerts: make(map[string]string),
+		revoked:     make(map[string]time.Time),
 	}, nil
 }
 
 // CreateBootstrapToken generates a scoped token for host agent enrollment.
 func (ca *CA) CreateBootstrapToken(envID string, maxUses int, duration time.Duration) string {
+	token, _ := ca.CreateBootstrapTokenContext(context.Background(), envID, maxUses, duration)
+	return token
+}
+
+// CreateBootstrapTokenContext generates and persists a scoped bootstrap token.
+func (ca *CA) CreateBootstrapTokenContext(ctx context.Context, envID string, maxUses int, duration time.Duration) (string, error) {
 	ca.mu.Lock()
 	defer ca.mu.Unlock()
 
 	randBytes := make([]byte, 24)
 	if _, err := rand.Read(randBytes); err != nil {
-		// Fall back to UUID-derived token only if CSPRNG fails
-		return uuid.NewString()
+		return "", fmt.Errorf("generate bootstrap token: %w", err)
 	}
 	token := hex.EncodeToString(randBytes)
+	expiresAt := time.Now().UTC().Add(duration)
+
+	if ca.store != nil {
+		if err := ca.store.SaveToken(ctx, HashEnrollmentToken(token), envID, maxUses, expiresAt); err != nil {
+			return "", err
+		}
+		return token, nil
+	}
 
 	ca.tokens[token] = &EnrollmentToken{
 		Token:         token,
 		EnvironmentID: envID,
 		MaxUses:       maxUses,
 		UsedCount:     0,
-		ExpiresAt:     time.Now().Add(duration),
+		ExpiresAt:     expiresAt,
 	}
 
-	return token
+	return token, nil
 }
 
 // Enroll validates an enrollment token and signs a short-lived client certificate for the agent.
 func (ca *CA) Enroll(token, hostFingerprint string, csrPEM []byte) (string, []byte, time.Time, error) {
+	return ca.EnrollContext(context.Background(), token, hostFingerprint, csrPEM)
+}
+
+// EnrollContext validates an enrollment token (persisted when a CAStore is attached) and signs a client cert.
+func (ca *CA) EnrollContext(ctx context.Context, token, hostFingerprint string, csrPEM []byte) (string, []byte, time.Time, error) {
 	ca.mu.Lock()
 	defer ca.mu.Unlock()
 
-	// 1. Validate Token
-	tok, ok := ca.tokens[token]
-	if !ok {
-		return "", nil, time.Time{}, errors.New("invalid enrollment token")
+	var envID string
+	if ca.store != nil {
+		var err error
+		envID, err = ca.store.ConsumeToken(ctx, HashEnrollmentToken(token), time.Now().UTC())
+		if err != nil {
+			return "", nil, time.Time{}, err
+		}
+	} else {
+		// 1. Validate Token (in-memory fallback)
+		tok, ok := ca.tokens[token]
+		if !ok {
+			return "", nil, time.Time{}, errors.New("invalid enrollment token")
+		}
+		if time.Now().After(tok.ExpiresAt) {
+			return "", nil, time.Time{}, errors.New("enrollment token expired")
+		}
+		if tok.MaxUses > 0 && tok.UsedCount >= tok.MaxUses {
+			return "", nil, time.Time{}, errors.New("enrollment token usage exceeded")
+		}
+		tok.UsedCount++
+		envID = tok.EnvironmentID
 	}
-	if time.Now().After(tok.ExpiresAt) {
-		return "", nil, time.Time{}, errors.New("enrollment token expired")
-	}
-	if tok.MaxUses > 0 && tok.UsedCount >= tok.MaxUses {
-		return "", nil, time.Time{}, errors.New("enrollment token usage exceeded")
-	}
-
-	tok.UsedCount++
 
 	// 2. Generate Agent ID (UUIDv7)
 	agentID, err := uuid.NewV7()
@@ -140,11 +248,21 @@ func (ca *CA) Enroll(token, hostFingerprint string, csrPEM []byte) (string, []by
 
 	// 3. Register Fingerprint (Clone Detection)
 	ca.enrolled[agentIDStr] = hostFingerprint
+	if ca.store != nil {
+		if err := ca.store.RegisterEnrolledAgent(ctx, agentIDStr, hostFingerprint, envID); err != nil {
+			return "", nil, time.Time{}, fmt.Errorf("persist enrolled agent: %w", err)
+		}
+	}
 
 	// 4. Sign CSR (90-day validity per Spec §4.3)
-	certPEM, expiresAt, err := ca.signCSR(csrPEM, agentIDStr, 90*24*time.Hour)
+	certPEM, serial, expiresAt, err := ca.signCSR(csrPEM, agentIDStr, 90*24*time.Hour)
 	if err != nil {
 		return "", nil, time.Time{}, fmt.Errorf("sign agent csr: %w", err)
+	}
+	if ca.store != nil {
+		if err := ca.store.RecordCertificate(ctx, serial, agentIDStr, expiresAt); err != nil {
+			return "", nil, time.Time{}, fmt.Errorf("persist issued certificate: %w", err)
+		}
 	}
 
 	return agentIDStr, certPEM, expiresAt, nil
@@ -152,39 +270,84 @@ func (ca *CA) Enroll(token, hostFingerprint string, csrPEM []byte) (string, []by
 
 // RenewCertificate signs a renewed certificate over an authenticated mTLS session.
 func (ca *CA) RenewCertificate(agentID, hostFingerprint string, csrPEM []byte) ([]byte, time.Time, error) {
+	return ca.RenewCertificateContext(context.Background(), agentID, hostFingerprint, csrPEM)
+}
+
+// RenewCertificateContext signs a renewed certificate while checking persisted clone-detection state.
+func (ca *CA) RenewCertificateContext(ctx context.Context, agentID, hostFingerprint string, csrPEM []byte) ([]byte, time.Time, error) {
 	ca.mu.Lock()
 	defer ca.mu.Unlock()
 
 	// Verify clone detection
 	if hostFingerprint != "" {
-		if existingFP, ok := ca.enrolled[agentID]; ok {
+		if ca.store != nil {
+			existingFP, found, err := ca.store.GetAgentFingerprint(ctx, agentID)
+			if err != nil {
+				return nil, time.Time{}, fmt.Errorf("lookup agent fingerprint: %w", err)
+			}
+			if found && existingFP != "" && existingFP != hostFingerprint {
+				return nil, time.Time{}, fmt.Errorf("clone detected: fingerprint mismatch for agent %s", agentID)
+			}
+		} else if existingFP, ok := ca.enrolled[agentID]; ok {
 			if existingFP != hostFingerprint {
 				return nil, time.Time{}, fmt.Errorf("clone detected: fingerprint mismatch for agent %s", agentID)
 			}
 		}
 	}
 
-	return ca.signCSR(csrPEM, agentID, 90*24*time.Hour)
+	certPEM, serial, expiresAt, err := ca.signCSR(csrPEM, agentID, 90*24*time.Hour)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	if ca.store != nil {
+		if err := ca.store.RecordCertificate(ctx, serial, agentID, expiresAt); err != nil {
+			return nil, time.Time{}, fmt.Errorf("persist renewed certificate: %w", err)
+		}
+	}
+	return certPEM, expiresAt, nil
 }
 
-func (ca *CA) signCSR(csrPEM []byte, agentID string, validity time.Duration) ([]byte, time.Time, error) {
+// RevokeCertificate revokes a certificate serial number in memory and persistent storage.
+func (ca *CA) RevokeCertificate(ctx context.Context, serial string) error {
+	ca.mu.Lock()
+	defer ca.mu.Unlock()
+	now := time.Now().UTC()
+	ca.revoked[serial] = now
+	if ca.store != nil {
+		return ca.store.RevokeCertificate(ctx, serial, now)
+	}
+	return nil
+}
+
+// IsCertificateRevoked reports whether the given certificate serial has been revoked.
+func (ca *CA) IsCertificateRevoked(ctx context.Context, serial string) (bool, error) {
+	ca.mu.Lock()
+	defer ca.mu.Unlock()
+	if ca.store != nil {
+		return ca.store.IsCertificateRevoked(ctx, serial)
+	}
+	_, ok := ca.revoked[serial]
+	return ok, nil
+}
+
+func (ca *CA) signCSR(csrPEM []byte, agentID string, validity time.Duration) ([]byte, string, time.Time, error) {
 	block, _ := pem.Decode(csrPEM)
 	if block == nil || block.Type != "CERTIFICATE REQUEST" {
-		return nil, time.Time{}, errors.New("invalid pem csr")
+		return nil, "", time.Time{}, errors.New("invalid pem csr")
 	}
 
 	csr, err := x509.ParseCertificateRequest(block.Bytes)
 	if err != nil {
-		return nil, time.Time{}, fmt.Errorf("parse csr: %w", err)
+		return nil, "", time.Time{}, fmt.Errorf("parse csr: %w", err)
 	}
 
 	if err := csr.CheckSignature(); err != nil {
-		return nil, time.Time{}, fmt.Errorf("invalid csr signature: %w", err)
+		return nil, "", time.Time{}, fmt.Errorf("invalid csr signature: %w", err)
 	}
 
 	serialNumber, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, "", time.Time{}, err
 	}
 
 	now := time.Now()
@@ -204,7 +367,7 @@ func (ca *CA) signCSR(csrPEM []byte, agentID string, validity time.Duration) ([]
 
 	certDER, err := x509.CreateCertificate(rand.Reader, &template, ca.cert, csr.PublicKey, ca.key)
 	if err != nil {
-		return nil, time.Time{}, fmt.Errorf("create client cert: %w", err)
+		return nil, "", time.Time{}, fmt.Errorf("create client cert: %w", err)
 	}
 
 	certPEM := pem.EncodeToMemory(&pem.Block{
@@ -212,9 +375,10 @@ func (ca *CA) signCSR(csrPEM []byte, agentID string, validity time.Duration) ([]
 		Bytes: certDER,
 	})
 
-	ca.activeCerts[serialNumber.String()] = agentID
+	serialStr := serialNumber.String()
+	ca.activeCerts[serialStr] = agentID
 
-	return certPEM, expiresAt, nil
+	return certPEM, serialStr, expiresAt, nil
 }
 
 // CACertificatePEM returns the Root CA certificate for client validation.

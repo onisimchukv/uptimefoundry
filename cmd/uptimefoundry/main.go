@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -253,12 +254,47 @@ func main() {
 	}
 
 	// Initialize Agent CA & Ingestion Service (v1.3 Security Boundary)
-	agentCA, err := cpagent.NewCA()
+	caCertPath := os.Getenv("UPTIMEFOUNDRY_AGENT_CA_CERT_PATH")
+	caKeyPath := os.Getenv("UPTIMEFOUNDRY_AGENT_CA_KEY_PATH")
+	agentCA, err := cpagent.LoadOrCreateCA(caCertPath, caKeyPath)
 	if err != nil {
 		logger.Error("failed to initialize agent ca", slog.Any("error", err))
 		os.Exit(1)
 	}
+	if caCertPath == "" || caKeyPath == "" {
+		logger.Warn("using ephemeral agent CA keypair; set UPTIMEFOUNDRY_AGENT_CA_CERT_PATH and UPTIMEFOUNDRY_AGENT_CA_KEY_PATH for persistence")
+	}
 	agentIngestion := cpagent.NewIngestionService(agentCA, resourceRepo, logger)
+	var auditRepo *postgres.AuditRepo
+	if db != nil {
+		cpStore := postgres.NewControlPlaneStore(db)
+		agentCA.SetStore(cpStore)
+		agentIngestion.SetTaskStore(cpStore)
+		auditRepo = postgres.NewAuditRepo(db)
+		logger.Info("enabled persistent postgres control-plane CA/task store and audit event repository")
+	}
+
+	recordAudit := func(ctx context.Context, r *http.Request, action, resourceType, resourceID, outcome string, details map[string]any) {
+		if auditRepo == nil {
+			return
+		}
+		actor := "anonymous"
+		if u, ok := r.Context().Value(cphttp.UserContextKey).(*models.User); ok && u != nil && u.Email != "" {
+			actor = u.Email
+		} else if claims, ok := r.Context().Value(cphttp.ClaimsContextKey).(*auth.JWTClaims); ok && claims != nil && claims.UserID != "" {
+			actor = claims.UserID
+		}
+		if err := auditRepo.RecordEvent(ctx, &models.AuditEvent{
+			Actor:        actor,
+			Action:       action,
+			ResourceType: resourceType,
+			ResourceID:   resourceID,
+			Outcome:      outcome,
+			Details:      details,
+		}); err != nil {
+			logger.Warn("failed to persist audit event", slog.String("action", action), slog.Any("error", err))
+		}
+	}
 
 	// Initialize Telemetry Providers
 	var (
@@ -712,7 +748,7 @@ func main() {
 			return
 		}
 
-		agentID, certPEM, expiresAt, err := agentCA.Enroll(req.Token, req.HostFingerprint, []byte(req.CSRPEM))
+		agentID, certPEM, expiresAt, err := agentCA.EnrollContext(r.Context(), req.Token, req.HostFingerprint, []byte(req.CSRPEM))
 		if err != nil {
 			http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusUnauthorized)
 			return
@@ -778,7 +814,12 @@ func main() {
 			req.MaxUses = 1
 		}
 
-		tok := agentCA.CreateBootstrapToken(req.EnvironmentID, req.MaxUses, 24*time.Hour)
+		tok, err := agentCA.CreateBootstrapTokenContext(r.Context(), req.EnvironmentID, req.MaxUses, 24*time.Hour)
+		if err != nil {
+			http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusInternalServerError)
+			return
+		}
+		recordAudit(r.Context(), r, "agent.token.create", "enrollment_token", req.EnvironmentID, "success", map[string]any{"max_uses": req.MaxUses})
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"token":          tok,
 			"environment_id": req.EnvironmentID,
@@ -875,6 +916,7 @@ func main() {
 					http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusInternalServerError)
 					return
 				}
+				recordAudit(r.Context(), r, "incident.create", "incident", inc.ID, "success", map[string]any{"severity": inc.Severity})
 				_ = json.NewEncoder(w).Encode(inc)
 			}).ServeHTTP(w, r)
 			return
@@ -896,6 +938,63 @@ func main() {
 		}
 
 		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+	}))
+
+	// GET/PATCH/DELETE /api/v1/incidents/{id}
+	mux.Handle("/api/v1/incidents/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		id := strings.TrimPrefix(r.URL.Path, "/api/v1/incidents/")
+		if id == "" || id == "investigate" {
+			http.Error(w, `{"error":"incident id is required"}`, http.StatusBadRequest)
+			return
+		}
+		if incidentRepo == nil {
+			http.Error(w, `{"error":"incident repository unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
+
+		switch r.Method {
+		case http.MethodGet:
+			inc, err := incidentRepo.GetIncidentByID(r.Context(), id)
+			if err != nil {
+				http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusNotFound)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(inc)
+
+		case http.MethodPatch:
+			operatorOrAdmin(func(w http.ResponseWriter, r *http.Request) {
+				var req struct {
+					Status      models.IncidentStatus `json:"status"`
+					Description *string               `json:"description"`
+					Attributes  map[string]any        `json:"attributes"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					http.Error(w, `{"error":"invalid request json"}`, http.StatusBadRequest)
+					return
+				}
+				inc, err := incidentRepo.UpdateIncident(r.Context(), id, req.Status, req.Description, req.Attributes)
+				if err != nil {
+					http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusInternalServerError)
+					return
+				}
+				recordAudit(r.Context(), r, "incident.update", "incident", id, "success", map[string]any{"status": req.Status})
+				_ = json.NewEncoder(w).Encode(inc)
+			}).ServeHTTP(w, r)
+
+		case http.MethodDelete:
+			operatorOrAdmin(func(w http.ResponseWriter, r *http.Request) {
+				if err := incidentRepo.DeleteIncident(r.Context(), id); err != nil {
+					http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusNotFound)
+					return
+				}
+				recordAudit(r.Context(), r, "incident.delete", "incident", id, "success", nil)
+				w.WriteHeader(http.StatusNoContent)
+			}).ServeHTTP(w, r)
+
+		default:
+			http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+		}
 	}))
 
 	mux.Handle("/api/v1/incidents/investigate", operatorOrAdmin(func(w http.ResponseWriter, r *http.Request) {
@@ -954,18 +1053,95 @@ func main() {
 			http.Error(w, `{"error":"remediation store unavailable"}`, http.StatusServiceUnavailable)
 			return
 		}
+		if r.Method != http.MethodGet {
+			http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+			return
+		}
 		id := r.URL.Query().Get("id")
-		if id == "" {
+		if id != "" {
+			rem, err := incidentRepo.GetProposalByID(r.Context(), id)
+			if err != nil {
+				http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusNotFound)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(rem)
+			return
+		}
+		status := models.RemediationStatus(r.URL.Query().Get("status"))
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+		list, err := incidentRepo.ListProposals(r.Context(), status, limit, offset)
+		if err != nil {
+			http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusInternalServerError)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(list)
+	})
+
+	mux.Handle("/api/v1/remediations/reject", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != http.MethodPost {
+			http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+			return
+		}
+		if incidentRepo == nil {
+			http.Error(w, `{"error":"remediation store unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
+		actor := ""
+		if u, ok := r.Context().Value(cphttp.UserContextKey).(*models.User); ok && u != nil && u.Email != "" {
+			actor = u.Email
+		} else if claims, ok := r.Context().Value(cphttp.ClaimsContextKey).(*auth.JWTClaims); ok && claims != nil && claims.UserID != "" {
+			actor = claims.UserID
+		}
+		var req struct {
+			ID     string `json:"id"`
+			Reason string `json:"reason"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID == "" {
 			http.Error(w, `{"error":"id is required"}`, http.StatusBadRequest)
 			return
 		}
-		rem, err := incidentRepo.GetProposalByID(r.Context(), id)
-		if err != nil {
-			http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusNotFound)
+		if err := incidentRepo.RejectProposal(r.Context(), req.ID, actor, req.Reason); err != nil {
+			recordAudit(r.Context(), r, "remediation.reject", "remediation", req.ID, "failure", map[string]any{"error": err.Error()})
+			http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusBadRequest)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(rem)
-	})
+		recordAudit(r.Context(), r, "remediation.reject", "remediation", req.ID, "success", map[string]any{"reason": req.Reason})
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "rejected", "id": req.ID, "rejected_by": actor})
+	}))
+
+	mux.Handle("/api/v1/remediations/cancel", adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != http.MethodPost {
+			http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+			return
+		}
+		if incidentRepo == nil {
+			http.Error(w, `{"error":"remediation store unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
+		actor := ""
+		if u, ok := r.Context().Value(cphttp.UserContextKey).(*models.User); ok && u != nil && u.Email != "" {
+			actor = u.Email
+		} else if claims, ok := r.Context().Value(cphttp.ClaimsContextKey).(*auth.JWTClaims); ok && claims != nil && claims.UserID != "" {
+			actor = claims.UserID
+		}
+		var req struct {
+			ID string `json:"id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ID == "" {
+			http.Error(w, `{"error":"id is required"}`, http.StatusBadRequest)
+			return
+		}
+		if err := incidentRepo.CancelProposal(r.Context(), req.ID, actor); err != nil {
+			recordAudit(r.Context(), r, "remediation.cancel", "remediation", req.ID, "failure", map[string]any{"error": err.Error()})
+			http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusBadRequest)
+			return
+		}
+		recordAudit(r.Context(), r, "remediation.cancel", "remediation", req.ID, "success", nil)
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "cancelled", "id": req.ID, "cancelled_by": actor})
+	}))
 
 	mux.Handle("/api/v1/remediations/approve", adminOnly(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -1010,8 +1186,21 @@ func main() {
 			return
 		}
 
-		if err := incidentRepo.ApproveProposal(r.Context(), req.ID, approver); err != nil {
+		newStatus, err := incidentRepo.ApproveProposalWithPolicy(r.Context(), req.ID, approver, cfg.Security.Remediation.RequireTwoPersonApproval)
+		if err != nil {
+			recordAudit(r.Context(), r, "remediation.approve", "remediation", req.ID, "denied", map[string]any{"error": err.Error()})
 			http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusBadRequest)
+			return
+		}
+		if newStatus == models.RemediationPendingSecondApproval {
+			recordAudit(r.Context(), r, "remediation.approve.first", "remediation", req.ID, "success", map[string]any{"approver": approver})
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status":      string(newStatus),
+				"id":          req.ID,
+				"approved_by": approver,
+				"queued":      false,
+				"message":     "first approval recorded; second distinct admin approval required",
+			})
 			return
 		}
 
@@ -1064,7 +1253,17 @@ func main() {
 			Signature:  signedTask.Signature,
 		}
 
-		routedAgent := agentIngestion.QueueTask(agentID, taskPayload)
+		routedAgent, queueErr := agentIngestion.QueueTaskContext(r.Context(), agentID, taskPayload)
+		if queueErr != nil {
+			recordAudit(r.Context(), r, "remediation.approve", "remediation", req.ID, "failure", map[string]any{"error": queueErr.Error()})
+			http.Error(w, fmt.Sprintf(`{"error":%q}`, queueErr.Error()), http.StatusInternalServerError)
+			return
+		}
+		recordAudit(r.Context(), r, "remediation.approve", "remediation", req.ID, "success", map[string]any{
+			"approved_by":  approver,
+			"target_agent": routedAgent,
+			"action_type":  rem.ActionType,
+		})
 
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"status":       "approved",

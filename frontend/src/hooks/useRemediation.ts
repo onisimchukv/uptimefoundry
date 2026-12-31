@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { getRemediation, executeRemediation, cancelRemediation } from '../lib/api';
+import { getRemediation, listRemediations, executeRemediation, cancelRemediation } from '../lib/api';
 import type { RemediationAction } from '../types';
 
 export function useRemediation(remediationId: string) {
@@ -54,9 +54,8 @@ export function useRemediationList() {
   const { data, isLoading, error } = useQuery<RemediationAction[] | undefined, Error>({
     queryKey: ['remediations'],
     queryFn: async () => {
-      // This would be implemented as a list endpoint in the future
-      // For now, return an empty array
-      return [];
+      const response = await listRemediations();
+      return response.data || [];
     },
   });
 

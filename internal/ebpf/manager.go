@@ -6,7 +6,6 @@ import (
 	"context"
 	"log/slog"
 	"sync"
-	"time"
 
 	"github.com/onisimchukv/uptimefoundry/internal/telemetry"
 )
@@ -72,20 +71,22 @@ func (m *Manager) Start(ctx context.Context) error {
 		return nil
 	}
 
+	// Kernel supports BTF, but compiled CO-RE BPF programs are not yet attached in this build.
+	// Report StatusNoProbesLoaded honestly instead of claiming StatusActive with no real probes.
 	subCtx, cancel := context.WithCancel(ctx)
 	m.cancel = cancel
-	m.status = StatusActive
+	m.status = StatusNoProbesLoaded
 	m.mu.Unlock()
 
-	m.logger.Info("starting opentelemetry ebpf instrumentation (obi) engine",
+	m.logger.Warn("host kernel supports BTF, but no compiled eBPF probe objects are loaded in this build",
 		slog.String("kernel", m.caps.KernelRelease),
 		slog.Bool("btf", m.caps.HasBTF),
 		slog.Bool("uprobes", m.caps.SupportsUprobes),
 		slog.String("otlp_export", m.otlpEndpoint),
+		slog.String("status", string(StatusNoProbesLoaded)),
 	)
 
-	// Launch background probe readers
-	go m.runProbeLoop(subCtx)
+	go func() { <-subCtx.Done() }()
 
 	return nil
 }
@@ -99,19 +100,4 @@ func (m *Manager) Stop() {
 		m.cancel = nil
 	}
 	m.status = StatusDisabled
-}
-
-func (m *Manager) runProbeLoop(ctx context.Context) {
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			// Routine probe ring-buffer poll & health verification
-			m.logger.Debug("ebpf probe health verified")
-		}
-	}
 }

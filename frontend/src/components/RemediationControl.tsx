@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import type { RemediationAction } from '../types';
 import { useRemediation } from '../hooks/useRemediation';
@@ -25,12 +25,13 @@ export const RemediationControl: React.FC<RemediationControlProps> = ({
     remediationId || remediationActionId || ''
   );
 
-  // Update selected target when remediation changes
-  useEffect(() => {
-    if (remediation && remediation.status === 'ready' && remediation.targets.length > 0) {
-      setSelectedTarget(remediation.targets[0].id);
-    }
-  }, [remediation]);
+  // Derive the active target without calling setState inside an effect
+  const activeTarget =
+    selectedTarget && remediation?.targets.some((t) => t.id === selectedTarget)
+      ? selectedTarget
+      : remediation?.status === 'ready' && remediation.targets.length > 0
+      ? remediation.targets[0].id
+      : '';
 
   if (!remediation) {
     return (
@@ -69,7 +70,7 @@ export const RemediationControl: React.FC<RemediationControlProps> = ({
   };
 
   const handleExecute = async () => {
-    if (!selectedTarget && executionMode === 'single') {
+    if (!activeTarget && executionMode === 'single') {
       alert('Please select a target to execute remediation on');
       return;
     }
@@ -77,7 +78,7 @@ export const RemediationControl: React.FC<RemediationControlProps> = ({
     try {
       await execute({
         remediationId: remediation.id || '',
-        targetId: executionMode === 'single' ? selectedTarget : undefined,
+        targetId: executionMode === 'single' ? activeTarget : undefined,
         mode: executionMode
       });
       // Refresh the remediation data after execution
@@ -180,7 +181,7 @@ export const RemediationControl: React.FC<RemediationControlProps> = ({
                       padding: 12,
                       border: '1px solid #e0e0e0',
                       borderRadius: 4,
-                      background: selectedTarget === target.id ? '#e3f2fd' : '#fff',
+                      background: activeTarget === target.id ? '#e3f2fd' : '#fff',
                       cursor: 'pointer',
                     }}
                     onClick={() => setSelectedTarget(target.id)}

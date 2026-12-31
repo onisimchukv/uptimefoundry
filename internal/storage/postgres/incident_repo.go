@@ -178,6 +178,54 @@ func (r *IncidentRepo) UpdateIncidentStatus(ctx context.Context, id string, stat
 	return err
 }
 
+// UpdateIncident updates mutable fields on an incident (status, description, attributes).
+func (r *IncidentRepo) UpdateIncident(ctx context.Context, id string, status models.IncidentStatus, description *string, attrs map[string]any) (*models.Incident, error) {
+	inc, err := r.GetIncidentByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if status != "" {
+		inc.Status = status
+		if status == models.StatusResolved || status == models.StatusClosed {
+			now := time.Now().UTC()
+			inc.ResolvedAt = &now
+		}
+	}
+	if description != nil {
+		inc.Description = *description
+	}
+	if attrs != nil {
+		if inc.Attributes == nil {
+			inc.Attributes = make(map[string]any)
+		}
+		for k, v := range attrs {
+			inc.Attributes[k] = v
+		}
+	}
+	attrsJSON, _ := json.Marshal(inc.Attributes)
+	query := `
+		UPDATE incidents
+		SET status = $1, description = $2, attributes = $3, resolved_at = $4
+		WHERE id = $5
+	`
+	if _, err := r.db.Pool.Exec(ctx, query, string(inc.Status), inc.Description, attrsJSON, inc.ResolvedAt, id); err != nil {
+		return nil, fmt.Errorf("update incident %q: %w", id, err)
+	}
+	return inc, nil
+}
+
+// DeleteIncident deletes an incident by ID.
+func (r *IncidentRepo) DeleteIncident(ctx context.Context, id string) error {
+	res, err := r.db.Pool.Exec(ctx, `DELETE FROM incidents WHERE id = $1`, id)
+	if err != nil {
+		return fmt.Errorf("delete incident %q: %w", id, err)
+	}
+	if res.RowsAffected() == 0 {
+		return fmt.Errorf("incident %q not found", id)
+	}
+	return nil
+}
+
 // CreateInvestigation creates an investigation run for an incident.
 func (r *IncidentRepo) CreateInvestigation(ctx context.Context, inv *models.Investigation) error {
 	hypoJSON, _ := json.Marshal(inv.Hypotheses)
@@ -309,13 +357,17 @@ func (r *IncidentRepo) CreateProposal(ctx context.Context, rem *models.Remediati
 // GetProposalByID retrieves a remediation proposal by ID.
 func (r *IncidentRepo) GetProposalByID(ctx context.Context, id string) (*models.Remediation, error) {
 	query := `
-		SELECT id, investigation_id, title, action_type, parameters, status, proposed_by, approved_by, approved_at, executed_at, execution_result, created_at
+		SELECT id, investigation_id, title, action_type, parameters, status, proposed_by,
+		       approved_by, approved_at, approved_by_second, approved_at_second,
+		       rejected_by, rejection_reason, cancelled_by, cancelled_at,
+		       executed_at, execution_result, created_at
 		FROM remediations
 		WHERE id = $1
 	`
 
 	var rem models.Remediation
 	var stat string
+	var approvedBy, approvedBySecond, rejectedBy, rejectionReason, cancelledBy *string
 	var paramsRaw, resRaw []byte
 
 	err := r.db.Pool.QueryRow(ctx, query, id).Scan(
@@ -326,8 +378,14 @@ func (r *IncidentRepo) GetProposalByID(ctx context.Context, id string) (*models.
 		&paramsRaw,
 		&stat,
 		&rem.ProposedBy,
-		&rem.ApprovedBy,
+		&approvedBy,
 		&rem.ApprovedAt,
+		&approvedBySecond,
+		&rem.ApprovedAtSecond,
+		&rejectedBy,
+		&rejectionReason,
+		&cancelledBy,
+		&rem.CancelledAt,
 		&rem.ExecutedAt,
 		&resRaw,
 		&rem.CreatedAt,
@@ -336,6 +394,21 @@ func (r *IncidentRepo) GetProposalByID(ctx context.Context, id string) (*models.
 		return nil, fmt.Errorf("get remediation proposal %q: %w", id, err)
 	}
 
+	if approvedBy != nil {
+		rem.ApprovedBy = *approvedBy
+	}
+	if approvedBySecond != nil {
+		rem.ApprovedBySecond = *approvedBySecond
+	}
+	if rejectedBy != nil {
+		rem.RejectedBy = *rejectedBy
+	}
+	if rejectionReason != nil {
+		rem.RejectionReason = *rejectionReason
+	}
+	if cancelledBy != nil {
+		rem.CancelledBy = *cancelledBy
+	}
 	rem.Status = models.RemediationStatus(stat)
 	if len(paramsRaw) > 0 {
 		_ = json.Unmarshal(paramsRaw, &rem.Parameters)
@@ -347,20 +420,193 @@ func (r *IncidentRepo) GetProposalByID(ctx context.Context, id string) (*models.
 	return &rem, nil
 }
 
-// ApproveProposal marks a proposal as approved.
+// ListProposals returns remediation proposals ordered newest-first, optionally filtered by status.
+func (r *IncidentRepo) ListProposals(ctx context.Context, status models.RemediationStatus, limit, offset int) ([]*models.Remediation, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	query := `
+		SELECT id, investigation_id, title, action_type, parameters, status, proposed_by,
+		       approved_by, approved_at, approved_by_second, approved_at_second,
+		       rejected_by, rejection_reason, cancelled_by, cancelled_at,
+		       executed_at, execution_result, created_at
+		FROM remediations
+		WHERE ($1 = '' OR status = $1)
+		ORDER BY created_at DESC
+		LIMIT $2 OFFSET $3
+	`
+	rows, err := r.db.Pool.Query(ctx, query, string(status), limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("list remediation proposals: %w", err)
+	}
+	defer rows.Close()
+
+	var list []*models.Remediation
+	for rows.Next() {
+		var rem models.Remediation
+		var stat string
+		var approvedBy, approvedBySecond, rejectedBy, rejectionReason, cancelledBy *string
+		var paramsRaw, resRaw []byte
+		if err := rows.Scan(
+			&rem.ID,
+			&rem.InvestigationID,
+			&rem.Title,
+			&rem.ActionType,
+			&paramsRaw,
+			&stat,
+			&rem.ProposedBy,
+			&approvedBy,
+			&rem.ApprovedAt,
+			&approvedBySecond,
+			&rem.ApprovedAtSecond,
+			&rejectedBy,
+			&rejectionReason,
+			&cancelledBy,
+			&rem.CancelledAt,
+			&rem.ExecutedAt,
+			&resRaw,
+			&rem.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		if approvedBy != nil {
+			rem.ApprovedBy = *approvedBy
+		}
+		if approvedBySecond != nil {
+			rem.ApprovedBySecond = *approvedBySecond
+		}
+		if rejectedBy != nil {
+			rem.RejectedBy = *rejectedBy
+		}
+		if rejectionReason != nil {
+			rem.RejectionReason = *rejectionReason
+		}
+		if cancelledBy != nil {
+			rem.CancelledBy = *cancelledBy
+		}
+		rem.Status = models.RemediationStatus(stat)
+		if len(paramsRaw) > 0 {
+			_ = json.Unmarshal(paramsRaw, &rem.Parameters)
+		}
+		if len(resRaw) > 0 {
+			_ = json.Unmarshal(resRaw, &rem.ExecutionResult)
+		}
+		list = append(list, &rem)
+	}
+	return list, rows.Err()
+}
+
+// ApproveProposal marks a proposal as approved (single-person approval).
 func (r *IncidentRepo) ApproveProposal(ctx context.Context, id, approver string) error {
+	_, err := r.ApproveProposalWithPolicy(ctx, id, approver, false)
+	return err
+}
+
+// ApproveProposalWithPolicy applies single- or two-person approval rules and returns the updated status.
+// When requireTwoPerson is true:
+// - The proposer cannot self-approve.
+// - First approval transitions pending_approval -> pending_second_approval.
+// - Second approval must come from a distinct actor and transitions pending_second_approval -> approved.
+func (r *IncidentRepo) ApproveProposalWithPolicy(ctx context.Context, id, approver string, requireTwoPerson bool) (models.RemediationStatus, error) {
+	rem, err := r.GetProposalByID(ctx, id)
+	if err != nil {
+		return "", err
+	}
 	now := time.Now().UTC()
+
+	if !requireTwoPerson {
+		if rem.Status != models.RemediationPendingApproval {
+			return "", fmt.Errorf("proposal %q not in pending_approval state (current: %s)", id, rem.Status)
+		}
+		query := `
+			UPDATE remediations
+			SET status = $1, approved_by = $2, approved_at = $3
+			WHERE id = $4 AND status = 'pending_approval'
+		`
+		res, err := r.db.Pool.Exec(ctx, query, string(models.RemediationApproved), approver, now, id)
+		if err != nil {
+			return "", err
+		}
+		if res.RowsAffected() == 0 {
+			return "", fmt.Errorf("proposal %q not found or not in pending_approval state", id)
+		}
+		return models.RemediationApproved, nil
+	}
+
+	if approver == rem.ProposedBy {
+		return "", fmt.Errorf("two-person approval policy: proposer %q cannot approve their own remediation", approver)
+	}
+
+	switch rem.Status {
+	case models.RemediationPendingApproval:
+		query := `
+			UPDATE remediations
+			SET status = $1, approved_by = $2, approved_at = $3
+			WHERE id = $4 AND status = 'pending_approval'
+		`
+		res, err := r.db.Pool.Exec(ctx, query, string(models.RemediationPendingSecondApproval), approver, now, id)
+		if err != nil {
+			return "", err
+		}
+		if res.RowsAffected() == 0 {
+			return "", fmt.Errorf("proposal %q could not record first approval", id)
+		}
+		return models.RemediationPendingSecondApproval, nil
+
+	case models.RemediationPendingSecondApproval:
+		if rem.ApprovedBy == approver {
+			return "", fmt.Errorf("two-person approval policy: second approver must differ from first approver %q", approver)
+		}
+		query := `
+			UPDATE remediations
+			SET status = $1, approved_by_second = $2, approved_at_second = $3
+			WHERE id = $4 AND status = 'pending_second_approval'
+		`
+		res, err := r.db.Pool.Exec(ctx, query, string(models.RemediationApproved), approver, now, id)
+		if err != nil {
+			return "", err
+		}
+		if res.RowsAffected() == 0 {
+			return "", fmt.Errorf("proposal %q could not record second approval", id)
+		}
+		return models.RemediationApproved, nil
+
+	default:
+		return "", fmt.Errorf("proposal %q cannot be approved from state %q", id, rem.Status)
+	}
+}
+
+// RejectProposal marks a pending remediation proposal as rejected.
+func (r *IncidentRepo) RejectProposal(ctx context.Context, id, actor, reason string) error {
 	query := `
 		UPDATE remediations
-		SET status = $1, approved_by = $2, approved_at = $3
-		WHERE id = $4 AND status = 'pending_approval'
+		SET status = $1, rejected_by = $2, rejection_reason = $3
+		WHERE id = $4 AND status IN ('pending_approval', 'pending_second_approval')
 	`
-	res, err := r.db.Pool.Exec(ctx, query, string(models.RemediationApproved), approver, now, id)
+	res, err := r.db.Pool.Exec(ctx, query, string(models.RemediationRejected), actor, reason, id)
 	if err != nil {
 		return err
 	}
 	if res.RowsAffected() == 0 {
-		return fmt.Errorf("proposal %q not found or not in pending_approval state", id)
+		return fmt.Errorf("proposal %q not found or not in a pending state", id)
+	}
+	return nil
+}
+
+// CancelProposal marks a pending or approved (not yet executed) remediation proposal as cancelled.
+func (r *IncidentRepo) CancelProposal(ctx context.Context, id, actor string) error {
+	now := time.Now().UTC()
+	query := `
+		UPDATE remediations
+		SET status = $1, cancelled_by = $2, cancelled_at = $3
+		WHERE id = $4 AND status IN ('pending_approval', 'pending_second_approval', 'approved')
+	`
+	res, err := r.db.Pool.Exec(ctx, query, string(models.RemediationCancelled), actor, now, id)
+	if err != nil {
+		return err
+	}
+	if res.RowsAffected() == 0 {
+		return fmt.Errorf("proposal %q not found or already executed/closed", id)
 	}
 	return nil
 }

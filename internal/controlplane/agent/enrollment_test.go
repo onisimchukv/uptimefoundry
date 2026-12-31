@@ -4,6 +4,7 @@ package agent
 
 import (
 	"io"
+	"path/filepath"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -291,5 +292,35 @@ func TestIngestionService_TaskDispatchAndExecution(t *testing.T) {
 	}
 	if remRepo.recordedErr != nil {
 		t.Fatalf("expected nil recorded error for successful task, got %v", remRepo.recordedErr)
+	}
+}
+
+func TestCAPersistenceAndRevocation(t *testing.T) {
+	dir := t.TempDir()
+	certPath := filepath.Join(dir, "ca.crt")
+	keyPath := filepath.Join(dir, "ca.key")
+
+	ca1, err := LoadOrCreateCA(certPath, keyPath)
+	if err != nil {
+		t.Fatalf("create persisted ca: %v", err)
+	}
+	ca2, err := LoadOrCreateCA(certPath, keyPath)
+	if err != nil {
+		t.Fatalf("reload persisted ca: %v", err)
+	}
+	if string(ca1.CACertificatePEM()) != string(ca2.CACertificatePEM()) {
+		t.Fatal("reloaded CA certificate does not match original")
+	}
+
+	if err := ca2.RevokeCertificate(context.Background(), "serial-123"); err != nil {
+		t.Fatalf("revoke certificate: %v", err)
+	}
+	revoked, err := ca2.IsCertificateRevoked(context.Background(), "serial-123")
+	if err != nil || !revoked {
+		t.Fatalf("expected serial-123 to be revoked (revoked=%v, err=%v)", revoked, err)
+	}
+	notRevoked, err := ca2.IsCertificateRevoked(context.Background(), "serial-999")
+	if err != nil || notRevoked {
+		t.Fatalf("expected serial-999 not to be revoked (revoked=%v, err=%v)", notRevoked, err)
 	}
 }
