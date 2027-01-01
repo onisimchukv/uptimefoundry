@@ -197,7 +197,14 @@ export async function getTopology(
   params: TopologyRequest
 ): Promise<TopologyResponse> {
   // Response interceptor already unwraps AxiosResponse.data, and baseURL includes /api/v1.
-  const data = await client.get<unknown, TopologyResponse>('/topology/subgraph', { params });
+  // GET /topology accepts format, depth and cluster-id (backend query params).
+  const data = await client.get<unknown, TopologyResponse>('/topology', {
+    params: {
+      format: params.format,
+      depth: params.depth,
+      ...(params.clusterId ? { 'cluster-id': params.clusterId } : {}),
+    },
+  });
   return data;
 }
 
@@ -319,14 +326,6 @@ export async function getLogs(
   return { success: true, data: logsResponse, timestamp: new Date().toISOString() };
 }
 
-export async function followLogs(
-  params: LogsRequest,
-  onLog: (log: LogEntry) => void
-): Promise<() => void> {
-  // WebSocket connection for log streaming
-  return () => {};
-}
-
 // ============ Incidents API ============
 
 export async function getIncidents(
@@ -399,13 +398,6 @@ export async function getInvestigations(
 
 // ============ Actions API ============
 
-export async function initiateAction(
-  params: ActionsRequest
-): Promise<ApiResponse<ActionsResponse>> {
-  const data = await client.post<unknown, ActionsResponse>('/actions', params);
-  return { success: true, data, timestamp: new Date().toISOString() };
-}
-
 export async function approveAction(
   actionId: string,
   approval: ActionApprovalRequest
@@ -462,29 +454,6 @@ export async function cancelRemediation(
   const data = await client.post<unknown, RemediationAction>('/remediations/cancel', {
     id: remediationId,
   });
-  return { success: true, data, timestamp: new Date().toISOString() };
-}
-
-export async function updateRemediationProgress(
-  remediationId: string,
-  progress: Partial<{
-    completed: number;
-    total: number;
-    details: string[];
-  }>
-): Promise<ApiResponse<RemediationAction>> {
-  const data = await client.patch<unknown, RemediationAction>(`/remediation/${remediationId}/progress`, progress);
-  return { success: true, data, timestamp: new Date().toISOString() };
-}
-
-export async function addRemediationLog(
-  remediationId: string,
-  log: {
-    level: 'info' | 'warn' | 'error';
-    message: string;
-  }
-): Promise<ApiResponse<RemediationAction>> {
-  const data = await client.post<unknown, RemediationAction>(`/remediation/${remediationId}/logs`, log);
   return { success: true, data, timestamp: new Date().toISOString() };
 }
 
@@ -548,7 +517,6 @@ export const api = {
   getTopologyStream,
   getMetrics,
   getLogs,
-  followLogs,
   getMonitoring,
   getIncidents,
   createIncident,
@@ -557,15 +525,12 @@ export const api = {
   triggerInvestigation,
   getInvestigation,
   getInvestigations,
-  initiateAction,
   approveAction,
   rejectAction,
   listRemediations,
   getRemediation,
   executeRemediation,
   cancelRemediation,
-  updateRemediationProgress,
-  addRemediationLog,
   getDashboard,
 };
 

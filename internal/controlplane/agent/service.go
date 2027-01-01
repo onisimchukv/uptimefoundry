@@ -68,10 +68,36 @@ func NewIngestionService(ca *CA, resourceRepo ports.ResourceRepository, logger *
 	}
 }
 
+// ErrMissingAgentID is returned when an agent message does not carry an agent ID.
+var ErrMissingAgentID = errors.New("message is missing agent_id")
+
 // HandleMessage processes a multiplexed message from an agent and produces the appropriate response.
 func (s *IngestionService) HandleMessage(ctx context.Context, msg *protocol.AgentMessage) (*protocol.ServerMessage, error) {
 	if msg == nil {
 		return nil, fmt.Errorf("nil message received")
+	}
+
+	// Defense-in-depth: the agent message channel is not protected by operator
+	// JWT auth, so every message must come from an agent that completed
+	// bootstrap enrollment. Without this check any unauthenticated caller
+	// could impersonate an arbitrary AgentID: stealing queued remediation
+	// tasks, forging task results, and injecting inventory/topology.
+	if msg.AgentID == "" {
+		return nil, ErrMissingAgentID
+	}
+	if s.ca == nil {
+		return nil, fmt.Errorf("agent CA unavailable; cannot verify enrollment")
+	}
+	enrolled, err := s.ca.IsEnrolled(ctx, msg.AgentID)
+	if err != nil {
+		return nil, fmt.Errorf("verify agent enrollment: %w", err)
+	}
+	if !enrolled {
+		s.logger.Warn("rejected message from unenrolled agent",
+			slog.String("agent_id", msg.AgentID),
+			slog.String("class", string(msg.Class)),
+		)
+		return nil, fmt.Errorf("%w: %s", ErrUnenrolledAgent, msg.AgentID)
 	}
 
 	resp := &protocol.ServerMessage{
@@ -134,6 +160,21 @@ func (s *IngestionService) handleRegister(ctx context.Context, msg *protocol.Age
 	reg := msg.Register
 	if reg == nil {
 		return nil, fmt.Errorf("missing register payload")
+	}
+
+	// Clone detection: if the agent presents a host fingerprint it must match
+	// the one recorded at enrollment time.
+	if reg.HostFingerprint != "" {
+		enrolledFP, err := s.ca.EnrolledFingerprint(ctx, msg.AgentID)
+		if err != nil {
+			return nil, fmt.Errorf("lookup enrolled fingerprint: %w", err)
+		}
+		if enrolledFP != "" && enrolledFP != reg.HostFingerprint {
+			s.logger.Warn("rejected registration from clone agent",
+				slog.String("agent_id", msg.AgentID),
+			)
+			return nil, fmt.Errorf("clone detected: fingerprint mismatch for agent %s", msg.AgentID)
+		}
 	}
 
 	agentState := &ActiveAgent{

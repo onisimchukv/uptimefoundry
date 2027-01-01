@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -777,7 +778,12 @@ func main() {
 
 		resp, err := agentIngestion.HandleMessage(r.Context(), &msg)
 		if err != nil {
-			http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusInternalServerError)
+			switch {
+			case errors.Is(err, cpagent.ErrUnenrolledAgent), errors.Is(err, cpagent.ErrMissingAgentID):
+				http.Error(w, `{"error":"unauthorized agent"}`, http.StatusForbidden)
+			default:
+				http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusInternalServerError)
+			}
 			return
 		}
 
@@ -1034,17 +1040,35 @@ func main() {
 			http.Error(w, `{"error":"investigation store unavailable"}`, http.StatusServiceUnavailable)
 			return
 		}
+		if r.Method != http.MethodGet {
+			http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+			return
+		}
 		id := r.URL.Query().Get("id")
-		if id == "" {
-			http.Error(w, `{"error":"id is required"}`, http.StatusBadRequest)
+		if id != "" {
+			inv, err := incidentRepo.GetInvestigationByID(r.Context(), id)
+			if err != nil {
+				http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusNotFound)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(inv)
 			return
 		}
-		inv, err := incidentRepo.GetInvestigationByID(r.Context(), id)
+
+		// List mode (no id): supports status/limit/offset like other list endpoints.
+		status := r.URL.Query().Get("status")
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+		items, total, err := incidentRepo.ListInvestigations(r.Context(), status, limit, offset)
 		if err != nil {
-			http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusNotFound)
+			http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusInternalServerError)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(inv)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"investigations": items,
+			"total":          total,
+			"hasNextPage":    offset+len(items) < total,
+		})
 	})
 
 	mux.HandleFunc("/api/v1/remediations", func(w http.ResponseWriter, r *http.Request) {
@@ -1428,6 +1452,10 @@ func main() {
 	// - /api/v1/agent/{enroll,message} use agent enrollment tokens / mTLS (not operator JWT)
 	// - /mcp/ enforces mcpServer's own auth middleware
 	// - All other routes enforce JWT + optional static token when userRepo or authToken is configured
+	logger.Warn("agent message channel (/api/v1/agent/message) is not protected by transport-level authentication; " +
+		"messages are only accepted from bootstrap-enrolled agent IDs. Terminate the control plane behind mTLS in production.",
+		slog.String("component", "agent-channel"),
+	)
 	var authHandler http.Handler = mux
 	if userRepo != nil || cfg.Security.AuthToken != "" {
 		protected := jwtAuthMiddleware.Middleware(mux)

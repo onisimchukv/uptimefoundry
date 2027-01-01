@@ -299,6 +299,79 @@ func (r *IncidentRepo) GetInvestigationByID(ctx context.Context, id string) (*mo
 	return &inv, nil
 }
 
+// ListInvestigations returns a page of investigations filtered by status
+// (empty status matches all) plus the total number of matching rows.
+func (r *IncidentRepo) ListInvestigations(ctx context.Context, status string, limit, offset int) ([]*models.Investigation, int, error) {
+	where := ""
+	args := []any{}
+	if status != "" {
+		args = append(args, status)
+		where = fmt.Sprintf("WHERE status = $%d", len(args))
+	}
+
+	var total int
+	if err := r.db.Pool.QueryRow(ctx, "SELECT COUNT(*) FROM investigations "+where, args...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count investigations: %w", err)
+	}
+
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	args = append(args, limit, offset)
+	query := fmt.Sprintf(`
+		SELECT id, incident_id, status, started_at, completed_at, hypotheses, evidence_bundle, summary, confidence, model_metadata
+		FROM investigations
+		%s
+		ORDER BY started_at DESC
+		LIMIT $%d OFFSET $%d
+	`, where, len(args)-1, len(args))
+
+	rows, err := r.db.Pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list investigations: %w", err)
+	}
+	defer rows.Close()
+
+	var items []*models.Investigation
+	for rows.Next() {
+		var inv models.Investigation
+		var stat string
+		var hypoRaw, bundleRaw, metaRaw []byte
+		if err := rows.Scan(
+			&inv.ID,
+			&inv.IncidentID,
+			&stat,
+			&inv.StartedAt,
+			&inv.CompletedAt,
+			&hypoRaw,
+			&bundleRaw,
+			&inv.Summary,
+			&inv.Confidence,
+			&metaRaw,
+		); err != nil {
+			return nil, 0, fmt.Errorf("scan investigation: %w", err)
+		}
+		inv.Status = models.InvestigationStatus(stat)
+		if len(hypoRaw) > 0 {
+			_ = json.Unmarshal(hypoRaw, &inv.Hypotheses)
+		}
+		if len(bundleRaw) > 0 {
+			_ = json.Unmarshal(bundleRaw, &inv.EvidenceBundle)
+		}
+		if len(metaRaw) > 0 {
+			_ = json.Unmarshal(metaRaw, &inv.ModelMetadata)
+		}
+		items = append(items, &inv)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("iterate investigations: %w", err)
+	}
+	return items, total, nil
+}
+
 // SaveInvestigationResults updates an investigation record with completed findings.
 func (r *IncidentRepo) SaveInvestigationResults(ctx context.Context, inv *models.Investigation) error {
 	hypoJSON, _ := json.Marshal(inv.Hypotheses)

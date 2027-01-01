@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"errors"
 	"io"
 	"path/filepath"
 	"context"
@@ -73,6 +74,26 @@ func TestCAEnrollmentAndCloneDetection(t *testing.T) {
 	}
 }
 
+// enrollTestAgent bootstrap-enrolls an agent with the CA and returns its ID
+// and host fingerprint. All agent message classes require enrollment.
+func enrollTestAgent(t *testing.T, ca *CA, fingerprint string) (agentID string) {
+	t.Helper()
+	token := ca.CreateBootstrapToken("env-test", 1, time.Hour)
+	clientKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("failed to gen test key: %v", err)
+	}
+	csrPEM, err := identity.CreateCSR(clientKey, "pending-agent")
+	if err != nil {
+		t.Fatalf("failed to create test csr: %v", err)
+	}
+	id, _, _, err := ca.Enroll(token, fingerprint, csrPEM)
+	if err != nil {
+		t.Fatalf("test enrollment failed: %v", err)
+	}
+	return id
+}
+
 type mockResourceRepo struct {
 	upsertedRes []*models.Resource
 	upsertedRel []*models.Relationship
@@ -109,9 +130,11 @@ func TestIngestionService(t *testing.T) {
 
 	svc := NewIngestionService(ca, mockRepo, logger)
 
+	agentID := enrollTestAgent(t, ca, "fp-test")
+
 	// 1. Test Register
 	regMsg := &protocol.AgentMessage{
-		AgentID:     "agent-01",
+		AgentID:     agentID,
 		Class:       protocol.ClassRegister,
 		Sequence:    1,
 		Register: &protocol.RegisterPayload{
@@ -130,7 +153,7 @@ func TestIngestionService(t *testing.T) {
 
 	// 2. Test Inventory Delta
 	invMsg := &protocol.AgentMessage{
-		AgentID:  "agent-01",
+		AgentID:  agentID,
 		Class:    protocol.ClassInventory,
 		Sequence: 2,
 		Inventory: &protocol.InventoryDeltaPayload{
@@ -158,7 +181,7 @@ func TestIngestionService(t *testing.T) {
 
 	// 3. Test Flow Delta
 	flowMsg := &protocol.AgentMessage{
-		AgentID:  "agent-01",
+		AgentID:  agentID,
 		Class:    protocol.ClassFlow,
 		Sequence: 3,
 		Flow: &protocol.FlowDeltaPayload{
@@ -227,7 +250,9 @@ func TestIngestionService_TaskDispatchAndExecution(t *testing.T) {
 	remRepo := &testMockRemediationRepo{}
 	svc.SetRemediationRepo(remRepo)
 
-	// 1. Queue a task for agent-01
+	agentID := enrollTestAgent(t, ca, "fp-task-agent")
+
+	// 1. Queue a task for the enrolled agent
 	task := &protocol.TaskPayload{
 		TaskID:     "rem-100",
 		TaskType:   "systemd_restart",
@@ -235,14 +260,14 @@ func TestIngestionService_TaskDispatchAndExecution(t *testing.T) {
 		ApprovedBy: "alice",
 		Signature:  "test-sig-123",
 	}
-	target := svc.QueueTask("agent-01", task)
-	if target != "agent-01" {
-		t.Fatalf("expected target agent-01, got %s", target)
+	target := svc.QueueTask(agentID, task)
+	if target != agentID {
+		t.Fatalf("expected target %s, got %s", agentID, target)
 	}
 
 	// 2. Agent sends heartbeat -> receives the queued task
 	hbMsg := &protocol.AgentMessage{
-		AgentID:   "agent-01",
+		AgentID:   agentID,
 		Class:     protocol.ClassHeartbeat,
 		Sequence:  10,
 		Heartbeat: &protocol.HeartbeatPayload{HealthStatus: "healthy"},
@@ -266,7 +291,7 @@ func TestIngestionService_TaskDispatchAndExecution(t *testing.T) {
 
 	// 4. Agent sends task execution result
 	taskResMsg := &protocol.AgentMessage{
-		AgentID:  "agent-01",
+		AgentID:  agentID,
 		Class:    protocol.ClassTask,
 		Sequence: 11,
 		TaskResult: &protocol.TaskResultPayload{
@@ -292,6 +317,76 @@ func TestIngestionService_TaskDispatchAndExecution(t *testing.T) {
 	}
 	if remRepo.recordedErr != nil {
 		t.Fatalf("expected nil recorded error for successful task, got %v", remRepo.recordedErr)
+	}
+}
+
+func TestIngestionServiceRejectsUnenrolledAgents(t *testing.T) {
+	ca, _ := NewCA()
+	mockRepo := &mockResourceRepo{}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc := NewIngestionService(ca, mockRepo, logger)
+
+	// Message from an agent ID that never enrolled must be rejected.
+	_, err := svc.HandleMessage(context.Background(), &protocol.AgentMessage{
+		AgentID:  "attacker-controlled-id",
+		Class:    protocol.ClassHeartbeat,
+		Sequence: 1,
+	})
+	if !errors.Is(err, ErrUnenrolledAgent) {
+		t.Fatalf("expected ErrUnenrolledAgent, got %v", err)
+	}
+
+	// Message without an agent ID must be rejected.
+	_, err = svc.HandleMessage(context.Background(), &protocol.AgentMessage{
+		Class: protocol.ClassHeartbeat,
+	})
+	if !errors.Is(err, ErrMissingAgentID) {
+		t.Fatalf("expected ErrMissingAgentID, got %v", err)
+	}
+
+	// cert_renew for an unknown agent must not mint a certificate.
+	clientKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	csrPEM, _ := identity.CreateCSR(clientKey, "attacker-controlled-id")
+	_, err = svc.HandleMessage(context.Background(), &protocol.AgentMessage{
+		AgentID: "attacker-controlled-id",
+		Class:   protocol.ClassCertRenew,
+		CertRenew: &protocol.CertRenewRequest{
+			HostFingerprint: "",
+			CSR:             csrPEM,
+		},
+	})
+	if err == nil {
+		t.Fatal("expected cert renewal for unenrolled agent to be rejected")
+	}
+}
+
+func TestCARenewalFailsClosed(t *testing.T) {
+	ca, _ := NewCA()
+
+	// Enrollment without a host fingerprint must be rejected.
+	token := ca.CreateBootstrapToken("env-test", 1, time.Hour)
+	clientKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	csrPEM, _ := identity.CreateCSR(clientKey, "pending-agent")
+	if _, _, _, err := ca.Enroll(token, "", csrPEM); err == nil {
+		t.Fatal("expected enrollment without host fingerprint to be rejected")
+	}
+
+	agentID := enrollTestAgent(t, ca, "fp-renew-ok")
+	newCSR, _ := identity.CreateCSR(clientKey, agentID)
+
+	// Empty fingerprint on renewal must be rejected (was the impersonation bypass).
+	if _, _, err := ca.RenewCertificate(agentID, "", newCSR); err == nil {
+		t.Fatal("expected renewal with empty fingerprint to be rejected")
+	}
+
+	// Unknown agent must be rejected even if it presents a fingerprint.
+	if _, _, err := ca.RenewCertificate("unknown-agent", "whatever", newCSR); err == nil {
+		t.Fatal("expected renewal for unenrolled agent to be rejected")
+	}
+
+	// Legit renewal still works.
+	if _, _, err := ca.RenewCertificate(agentID, "fp-renew-ok", newCSR); err != nil {
+		t.Fatalf("legit renewal should succeed: %v", err)
 	}
 }
 

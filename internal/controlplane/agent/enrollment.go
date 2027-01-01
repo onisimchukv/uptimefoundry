@@ -246,7 +246,12 @@ func (ca *CA) EnrollContext(ctx context.Context, token, hostFingerprint string, 
 	}
 	agentIDStr := agentID.String()
 
-	// 3. Register Fingerprint (Clone Detection)
+	// 3. Register Fingerprint (Clone Detection). Enrollment without a host
+	// fingerprint is rejected: later certificate renewal relies on the stored
+	// fingerprint to prove the renewing host is the original one.
+	if hostFingerprint == "" {
+		return "", nil, time.Time{}, errors.New("host fingerprint required for enrollment")
+	}
 	ca.enrolled[agentIDStr] = hostFingerprint
 	if ca.store != nil {
 		if err := ca.store.RegisterEnrolledAgent(ctx, agentIDStr, hostFingerprint, envID); err != nil {
@@ -273,25 +278,78 @@ func (ca *CA) RenewCertificate(agentID, hostFingerprint string, csrPEM []byte) (
 	return ca.RenewCertificateContext(context.Background(), agentID, hostFingerprint, csrPEM)
 }
 
+// ErrUnenrolledAgent is returned when a message references an agent that has
+// never completed bootstrap enrollment with a valid enrollment token.
+var ErrUnenrolledAgent = errors.New("agent is not enrolled")
+
+// IsEnrolled reports whether the given agent ID completed bootstrap enrollment.
+// It checks the persistent store when attached and falls back to the in-memory
+// enrollment registry.
+func (ca *CA) IsEnrolled(ctx context.Context, agentID string) (bool, error) {
+	if agentID == "" {
+		return false, nil
+	}
+	ca.mu.Lock()
+	defer ca.mu.Unlock()
+	if ca.store != nil {
+		_, found, err := ca.store.GetAgentFingerprint(ctx, agentID)
+		if err != nil {
+			return false, fmt.Errorf("lookup enrolled agent: %w", err)
+		}
+		return found, nil
+	}
+	_, ok := ca.enrolled[agentID]
+	return ok, nil
+}
+
+// EnrolledFingerprint returns the host fingerprint recorded at enrollment for
+// the given agent, or an empty string when the agent is unknown.
+func (ca *CA) EnrolledFingerprint(ctx context.Context, agentID string) (string, error) {
+	ca.mu.Lock()
+	defer ca.mu.Unlock()
+	if ca.store != nil {
+		fp, _, err := ca.store.GetAgentFingerprint(ctx, agentID)
+		if err != nil {
+			return "", fmt.Errorf("lookup enrolled agent: %w", err)
+		}
+		return fp, nil
+	}
+	return ca.enrolled[agentID], nil
+}
+
 // RenewCertificateContext signs a renewed certificate while checking persisted clone-detection state.
 func (ca *CA) RenewCertificateContext(ctx context.Context, agentID, hostFingerprint string, csrPEM []byte) ([]byte, time.Time, error) {
 	ca.mu.Lock()
 	defer ca.mu.Unlock()
 
-	// Verify clone detection
-	if hostFingerprint != "" {
-		if ca.store != nil {
-			existingFP, found, err := ca.store.GetAgentFingerprint(ctx, agentID)
-			if err != nil {
-				return nil, time.Time{}, fmt.Errorf("lookup agent fingerprint: %w", err)
-			}
-			if found && existingFP != "" && existingFP != hostFingerprint {
-				return nil, time.Time{}, fmt.Errorf("clone detected: fingerprint mismatch for agent %s", agentID)
-			}
-		} else if existingFP, ok := ca.enrolled[agentID]; ok {
-			if existingFP != hostFingerprint {
-				return nil, time.Time{}, fmt.Errorf("clone detected: fingerprint mismatch for agent %s", agentID)
-			}
+	// Fail closed: renewal is only allowed for enrolled agents presenting their
+	// original host fingerprint. An empty fingerprint or an unknown agent must
+	// never receive a certificate, otherwise any unauthenticated caller could
+	// mint a client cert for an arbitrary agent ID.
+	if agentID == "" {
+		return nil, time.Time{}, errors.New("agent id required for certificate renewal")
+	}
+	if hostFingerprint == "" {
+		return nil, time.Time{}, fmt.Errorf("host fingerprint required for certificate renewal of agent %s", agentID)
+	}
+	if ca.store != nil {
+		existingFP, found, err := ca.store.GetAgentFingerprint(ctx, agentID)
+		if err != nil {
+			return nil, time.Time{}, fmt.Errorf("lookup agent fingerprint: %w", err)
+		}
+		if !found {
+			return nil, time.Time{}, fmt.Errorf("%w: %s", ErrUnenrolledAgent, agentID)
+		}
+		if existingFP != hostFingerprint {
+			return nil, time.Time{}, fmt.Errorf("clone detected: fingerprint mismatch for agent %s", agentID)
+		}
+	} else {
+		existingFP, ok := ca.enrolled[agentID]
+		if !ok {
+			return nil, time.Time{}, fmt.Errorf("%w: %s", ErrUnenrolledAgent, agentID)
+		}
+		if existingFP != hostFingerprint {
+			return nil, time.Time{}, fmt.Errorf("clone detected: fingerprint mismatch for agent %s", agentID)
 		}
 	}
 

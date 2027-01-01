@@ -33,6 +33,9 @@ type IncidentRepository interface {
 type InvestigationRepository interface {
 	CreateInvestigation(ctx context.Context, inv *models.Investigation) error
 	GetInvestigationByID(ctx context.Context, id string) (*models.Investigation, error)
+	// ListInvestigations returns a page of investigations filtered by status
+	// (empty status matches all) plus the total number of matching rows.
+	ListInvestigations(ctx context.Context, status string, limit, offset int) (items []*models.Investigation, total int, err error)
 	SaveInvestigationResults(ctx context.Context, inv *models.Investigation) error
 }
 

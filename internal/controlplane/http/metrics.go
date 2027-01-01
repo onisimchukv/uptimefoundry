@@ -3,7 +3,10 @@
 package http
 
 import (
+	"bufio"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"runtime"
 	"strings"
@@ -52,6 +55,26 @@ func (r *statusRecorder) Flush() {
 	if f, ok := r.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
+}
+
+// Hijack delegates connection hijacking to the underlying ResponseWriter.
+// Without this, middleware wrapping breaks protocol upgrades (e.g. WebSocket):
+// http.Hijacker is required by gorilla/websocket's Upgrader.
+func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	if h, ok := r.ResponseWriter.(http.Hijacker); ok {
+		return h.Hijack()
+	}
+	return nil, nil, fmt.Errorf("underlying response writer does not implement http.Hijacker")
+}
+
+// ReadFrom delegates io.ReaderFrom to the underlying ResponseWriter for
+// zero-copy response bodies. Without this, wrapping silently loses that
+// optimization (and breaks streaming bodies that rely on it).
+func (r *statusRecorder) ReadFrom(src io.Reader) (int64, error) {
+	if rf, ok := r.ResponseWriter.(io.ReaderFrom); ok {
+		return rf.ReadFrom(src)
+	}
+	return io.Copy(r.ResponseWriter, src)
 }
 
 func (r *statusRecorder) Unwrap() http.ResponseWriter {

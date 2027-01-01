@@ -78,6 +78,12 @@ func (m *mockInvestigationRepo) CreateInvestigation(ctx context.Context, inv *mo
 func (m *mockInvestigationRepo) GetInvestigationByID(ctx context.Context, id string) (*models.Investigation, error) {
 	return m.inv, nil
 }
+func (m *mockInvestigationRepo) ListInvestigations(ctx context.Context, status string, limit, offset int) ([]*models.Investigation, int, error) {
+	if m.inv == nil {
+		return nil, 0, nil
+	}
+	return []*models.Investigation{m.inv}, 1, nil
+}
 func (m *mockInvestigationRepo) SaveInvestigationResults(ctx context.Context, inv *models.Investigation) error {
 	m.inv = inv
 	return nil
