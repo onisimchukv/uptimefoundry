@@ -58,6 +58,8 @@ type ErrorResponse struct {
 type usersHandler struct {
 	userRepo   ports.UserRepository
 	jwtManager *auth.JWTManager
+	// loginLimiter blunts brute-force attempts against the login endpoint.
+	loginLimiter *ipRateLimiter
 }
 
 // NewUsersHandler creates a new users handler
@@ -67,11 +69,17 @@ func NewUsersHandler(userRepo ports.UserRepository) http.Handler {
 
 // NewUsersHandlerWithJWT creates a users handler that issues RS256 JWTs and rotating refresh tokens.
 func NewUsersHandlerWithJWT(userRepo ports.UserRepository, jwtManager *auth.JWTManager) http.Handler {
-	handler := &usersHandler{userRepo: userRepo, jwtManager: jwtManager}
+	handler := &usersHandler{
+		userRepo:   userRepo,
+		jwtManager: jwtManager,
+		// Allow a short burst of login attempts, then ~1 attempt per 5 seconds
+		// sustained per client IP.
+		loginLimiter: newIPRateLimiter(0.2, 5),
+	}
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/api/v1/users", handler.handleUsers)
-	mux.HandleFunc("/api/v1/users/auth", handler.handleAuth)
+	mux.Handle("/api/v1/users/auth", handler.loginLimiter.Middleware(http.HandlerFunc(handler.handleAuth)))
 	mux.HandleFunc("/api/v1/users/refresh", handler.handleRefresh)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

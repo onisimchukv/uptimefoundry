@@ -17,12 +17,13 @@ ARG VERSION
 ARG BUILD_DATE
 ARG VCS_REF
 
-RUN mkdir -p /out \
-    && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -X github.com/onisimchukv/uptimefoundry/cmd/uptimefoundry.version=${VERSION} -X github.com/onisimchukv/uptimefoundry/cmd/uptimefoundry.buildTime=${BUILD_DATE} -X github.com/onisimchukv/uptimefoundry/cmd/uptimefoundry.vcsRef=${VCS_REF}" \
+RUN BUILD_DATE="${BUILD_DATE:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" \
+    && mkdir -p /out \
+    && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -X github.com/onisimchukv/uptimefoundry/cmd/uptimefoundry.version=${VERSION} -X github.com/onisimchukv/uptimefoundry/cmd/uptimefoundry.buildTime=${BUILD_DATE}" \
       -o /out/uptimefoundry ./cmd/uptimefoundry \
-    && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -X github.com/onisimchukv/uptimefoundry/cmd/uptimefoundry.version=${VERSION} -X github.com/onisimchukv/uptimefoundry/cmd/uptimefoundry.buildTime=${BUILD_DATE} -X github.com/onisimchukv/uptimefoundry/cmd/uptimefoundry.vcsRef=${VCS_REF}" \
+    && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -X github.com/onisimchukv/uptimefoundry/cmd/uptimefoundry-agent.agentVersion=${VERSION} -X github.com/onisimchukv/uptimefoundry/cmd/uptimefoundry-agent.buildTime=${BUILD_DATE}" \
       -o /out/uptimefoundry-agent ./cmd/uptimefoundry-agent \
-    && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -X github.com/onisimchukv/uptimefoundry/cmd/uptimefoundry.version=${VERSION} -X github.com/onisimchukv/uptimefoundry/cmd/uptimefoundry.buildTime=${BUILD_DATE} -X github.com/onisimchukv/uptimefoundry/cmd/uptimefoundry.vcsRef=${VCS_REF}" \
+    && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -X github.com/onisimchukv/uptimefoundry/cmd/uptimefoundry-agentctl.ctlVersion=${VERSION}" \
       -o /out/uptimefoundry-agentctl ./cmd/uptimefoundry-agentctl
 
 FROM gcr.io/distroless/static-debian12:nonroot AS control-plane

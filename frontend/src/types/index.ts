@@ -193,7 +193,7 @@ export interface InvestigationTimelineEvent {
   details: string;
 }
 
-export type InvestigationStatus = 'pending' | 'analyzing' | 'complete' | 'expired';
+export type InvestigationStatus = 'pending' | 'analyzing' | 'complete' | 'expired' | 'failed';
 
 // Type alias for Investigation (matches InvestigationResult structure)
 export type Investigation = InvestigationResult;

@@ -32,6 +32,11 @@ import type {
   LogEntry,
   DashboardResponse,
 } from '../types/api';
+import type {
+  InvestigationResult,
+  InvestigationFinding,
+  InvestigationStatus,
+} from '../types';
 
 // Configuration
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8080/api/v1';
@@ -362,19 +367,92 @@ export async function deleteIncident(
 
 // ============ AI Investigation API ============
 
+// ============ Investigation normalization ============
+//
+// The control plane persists investigations as snake_case storage records
+// (internal/core/models.Investigation). The UI consumes the richer
+// InvestigationResult contract. These adapters map the fields that exist and
+// apply conservative defaults for UI-only fields the backend does not persist
+// (per-finding severity/category, recommendations).
+
+interface BackendHypothesis {
+  id?: string;
+  rank?: number;
+  title?: string;
+  explanation?: string;
+  confidence?: number;
+  supporting_evidence_ids?: string[];
+}
+
+interface BackendInvestigationRecord {
+  id: string;
+  incident_id: string;
+  status: string;
+  started_at: string;
+  completed_at?: string;
+  hypotheses?: BackendHypothesis[];
+  summary?: string;
+  confidence?: number;
+  model_metadata?: Record<string, unknown>;
+}
+
+function mapInvestigationStatus(status: string): InvestigationStatus {
+  switch (status) {
+    case 'running':
+      return 'analyzing';
+    case 'completed':
+      return 'complete';
+    case 'failed':
+      return 'failed';
+    default:
+      return 'pending';
+  }
+}
+
+function toInvestigationResult(record: BackendInvestigationRecord): InvestigationResult {
+  const findings: InvestigationFinding[] = (record.hypotheses ?? []).map((h, i) => ({
+    id: h.id ?? `hypothesis-${i + 1}`,
+    title: h.title ?? 'Untitled hypothesis',
+    description: h.explanation ?? '',
+    evidence: h.supporting_evidence_ids ?? [],
+    // The storage record does not persist per-finding severity/category.
+    severity: 'medium',
+    category: 'unknown',
+  }));
+  const modelName =
+    typeof record.model_metadata?.model === 'string' ? (record.model_metadata.model as string) : 'unknown';
+  return {
+    id: record.id,
+    incidentId: record.incident_id,
+    title: record.summary ?? 'Investigation',
+    summary: record.summary ?? '',
+    findings,
+    recommendations: [],
+    rootCause: record.summary || undefined,
+    confidence: record.confidence ?? 0,
+    model: modelName,
+    createdAt: record.started_at,
+    expiresAt: record.completed_at ?? record.started_at,
+    status: mapInvestigationStatus(record.status),
+    completedAt: record.completed_at,
+  };
+}
+
 export async function triggerInvestigation(
   params: InvestigationRequest
 ): Promise<ApiResponse<InvestigationResponse>> {
-  const data = await client.post<unknown, InvestigationResponse>('/incidents/investigate', params);
+  const record = await client.post<unknown, BackendInvestigationRecord>('/incidents/investigate', params);
+  const data: InvestigationResponse = { result: toInvestigationResult(record), processingTimeMs: 0 };
   return { success: true, data, timestamp: new Date().toISOString() };
 }
 
 export async function getInvestigation(
   investigationId: string
 ): Promise<ApiResponse<InvestigationResponse>> {
-  const data = await client.get<unknown, InvestigationResponse>('/investigations', {
+  const record = await client.get<unknown, BackendInvestigationRecord>('/investigations', {
     params: { id: investigationId },
   });
+  const data: InvestigationResponse = { result: toInvestigationResult(record), processingTimeMs: 0 };
   return { success: true, data, timestamp: new Date().toISOString() };
 }
 
@@ -390,9 +468,14 @@ export async function getInvestigations(
   if (params?.limit) queryParams.append('limit', params.limit.toString());
   if (params?.offset) queryParams.append('offset', params.offset.toString());
 
-  const data = await client.get<unknown, InvestigationsResponse>(
+  const raw = await client.get<unknown, { investigations?: BackendInvestigationRecord[]; total?: number; hasNextPage?: boolean }>(
     `/investigations${queryParams.toString() ? '?' + queryParams.toString() : ''}`
   );
+  const data: InvestigationsResponse = {
+    investigations: (raw.investigations ?? []).map(toInvestigationResult),
+    total: raw.total ?? (raw.investigations?.length ?? 0),
+    hasNextPage: raw.hasNextPage ?? false,
+  };
   return { success: true, data, timestamp: new Date().toISOString() };
 }
 

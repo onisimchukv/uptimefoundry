@@ -35,7 +35,6 @@ func (s *Server) RunHTTP(ctx context.Context, addr string) error {
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 		defer cancel()
 		_ = srv.Shutdown(shutdownCtx)
 	}()
@@ -49,13 +48,18 @@ func (s *Server) RunHTTP(ctx context.Context, addr string) error {
 
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.cfg.AuthToken != "" {
-			authHeader := r.Header.Get("Authorization")
-			token := strings.TrimPrefix(authHeader, "Bearer ")
-			if len(token) == 0 || subtle.ConstantTimeCompare([]byte(token), []byte(s.cfg.AuthToken)) != 1 {
-				http.Error(w, `{"jsonrpc":"2.0","error":{"code":-32000,"message":"Unauthorized"}}`, http.StatusUnauthorized)
-				return
-			}
+		if s.cfg.AuthToken == "" {
+			// Fail closed: the MCP gateway is mounted on the public control
+			// plane mux (bypassing operator JWT), so serving it without an
+			// auth token would expose every tool to unauthenticated callers.
+			http.Error(w, `{"jsonrpc":"2.0","error":{"code":-32000,"message":"MCP gateway authentication is not configured; set UPTIMEFOUNDRY_MCP_AUTH_TOKEN or security.auth_token"}}`, http.StatusServiceUnavailable)
+			return
+		}
+		authHeader := r.Header.Get("Authorization")
+		token := strings.TrimPrefix(authHeader, "Bearer ")
+		if len(token) == 0 || subtle.ConstantTimeCompare([]byte(token), []byte(s.cfg.AuthToken)) != 1 {
+			http.Error(w, `{"jsonrpc":"2.0","error":{"code":-32000,"message":"Unauthorized"}}`, http.StatusUnauthorized)
+			return
 		}
 		next.ServeHTTP(w, r)
 	})

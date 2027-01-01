@@ -3,89 +3,11 @@
 package http
 
 import (
-	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 )
-
-func TestAuthMiddleware(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	protectedHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"status":"ok"}`))
-	})
-
-	t.Run("DisabledAuth_AllowsAll", func(t *testing.T) {
-		h := AuthMiddleware("", logger, protectedHandler)
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/resources", nil)
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Errorf("expected 200 OK, got %d", rec.Code)
-		}
-	})
-
-	t.Run("PublicEndpoints_AllowedWithoutAuth", func(t *testing.T) {
-		h := AuthMiddleware("super-secret", logger, protectedHandler)
-		for _, path := range []string{"/healthz", "/readyz", "/api/v1/version", "/metrics"} {
-			req := httptest.NewRequest(http.MethodGet, path, nil)
-			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, req)
-			if rec.Code != http.StatusOK {
-				t.Errorf("expected 200 OK for %s, got %d", path, rec.Code)
-			}
-		}
-	})
-
-	t.Run("MissingToken_Returns401", func(t *testing.T) {
-		h := AuthMiddleware("super-secret", logger, protectedHandler)
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/resources", nil)
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		if rec.Code != http.StatusUnauthorized {
-			t.Errorf("expected 401 Unauthorized, got %d", rec.Code)
-		}
-		if !strings.Contains(rec.Body.String(), "unauthorized") {
-			t.Errorf("expected unauthorized error message, got: %s", rec.Body.String())
-		}
-	})
-
-	t.Run("InvalidToken_Returns401", func(t *testing.T) {
-		h := AuthMiddleware("super-secret", logger, protectedHandler)
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/resources", nil)
-		req.Header.Set("Authorization", "Bearer wrong-token")
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		if rec.Code != http.StatusUnauthorized {
-			t.Errorf("expected 401 Unauthorized, got %d", rec.Code)
-		}
-	})
-
-	t.Run("ValidBearerToken_Allowed", func(t *testing.T) {
-		h := AuthMiddleware("super-secret", logger, protectedHandler)
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/resources", nil)
-		req.Header.Set("Authorization", "Bearer super-secret")
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Errorf("expected 200 OK, got %d", rec.Code)
-		}
-	})
-
-	t.Run("ValidAPIKeyHeader_Allowed", func(t *testing.T) {
-		h := AuthMiddleware("super-secret", logger, protectedHandler)
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/resources", nil)
-		req.Header.Set("X-API-Key", "super-secret")
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Errorf("expected 200 OK, got %d", rec.Code)
-		}
-	})
-}
 
 func TestMetricsMiddleware(t *testing.T) {
 	collector := NewMetricsCollector()

@@ -51,20 +51,12 @@ var (
 	version   = "v1.2.0-dev"
 	buildTime = time.Now().UTC().Format(time.RFC3339)
 
-	// Repositories
-	db             *postgres.DB
-	agentRepo      *postgres.AgentRepository
+	// Repositories shared across main() and its handlers. Other repositories
+	// are declared as locals inside main() to avoid package-level shadowing.
+	agentRepo        *postgres.AgentRepository
 	relationshipRepo *postgres.RelationshipRepository
-	resourceRepo   *postgres.ResourceRepository
-	discoveryRepo  *postgres.DiscoveryRepository
-	incidentRepo   *postgres.IncidentRepo
-	knowledgeRepo  *postgres.KnowledgeRepo
-	userRepo       ports.UserRepository
-	topologyService *topology.TopologyService
-	graphEngine     graph.GraphEngine
-	fallbackEngine  graph.GraphEngine
-	topTraverser    *traverser.TopologyTraverser
-	wsServer        *ws.Server
+	userRepo         ports.UserRepository
+	wsServer         *ws.Server
 )
 
 // Helper function to convert backend Agent/Relationship models to frontend Node/Edge format
@@ -389,6 +381,12 @@ func main() {
 	mcpAuthToken := os.Getenv("UPTIMEFOUNDRY_MCP_AUTH_TOKEN")
 	if mcpAuthToken == "" {
 		mcpAuthToken = cfg.Security.AuthToken
+	}
+	if mcpAuthToken == "" {
+		logger.Warn("MCP gateway HTTP transport is unconfigured and will reject all requests (fail closed); " +
+			"set UPTIMEFOUNDRY_MCP_AUTH_TOKEN or security.auth_token to enable it. Stdio MCP (-mcp) is unaffected.",
+			slog.String("component", "mcp-gateway"),
+		)
 	}
 
 	// Initialize MCP Server Gateway

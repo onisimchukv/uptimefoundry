@@ -38,10 +38,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o "dist/uptimefoundry_${GOOS}_${GOARCH}" ./cmd/uptimefoundry
-          go build -trimpath -o "dist/uptimefoundry-cli_${GOOS}_${GOARCH}" ./cmd/uptimefoundry-cli
-          go build -trimpath -o "dist/uptimefoundry-agent_${GOOS}_${GOARCH}" ./cmd/uptimefoundry-agent
-          go build -trimpath -o "dist/uptimefoundry-agentctl_${GOOS}_${GOARCH}" ./cmd/uptimefoundry-agentctl
+          go build -trimpath -ldflags "-s -w -X github.com/onisimchukv/uptimefoundry/cmd/uptimefoundry.version=${VERSION}" -o "dist/uptimefoundry_${GOOS}_${GOARCH}" ./cmd/uptimefoundry
+          go build -trimpath -ldflags "-s -w -X github.com/onisimchukv/uptimefoundry/cmd/uptimefoundry-agent.agentVersion=${VERSION}" -o "dist/uptimefoundry-agent_${GOOS}_${GOARCH}" ./cmd/uptimefoundry-agent
+          go build -trimpath -ldflags "-s -w -X github.com/onisimchukv/uptimefoundry/cmd/uptimefoundry-agentctl.ctlVersion=${VERSION}" -o "dist/uptimefoundry-agentctl_${GOOS}_${GOARCH}" ./cmd/uptimefoundry-agentctl
+          go build -trimpath -ldflags "-s -w -X github.com/onisimchukv/uptimefoundry/cmd/uptimefoundry-cli.cliVersion=${VERSION}" -o "dist/uptimefoundry-cli_${GOOS}_${GOARCH}" ./cmd/uptimefoundry-cli
           go build -trimpath -o "dist/uptimefoundry-agent-actuator_${GOOS}_${GOARCH}" ./cmd/uptimefoundry-agent-actuator
 
       - name: Generate CycloneDX SBOM

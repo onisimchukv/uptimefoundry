@@ -21,7 +21,9 @@ import (
 
 type mockResourceRepo struct{}
 
-func (m *mockResourceRepo) UpsertResource(ctx context.Context, res *models.Resource) error { return nil }
+func (m *mockResourceRepo) UpsertResource(ctx context.Context, res *models.Resource) error {
+	return nil
+}
 func (m *mockResourceRepo) GetResourceByID(ctx context.Context, id string) (*models.Resource, error) {
 	return nil, nil
 }
@@ -199,6 +201,23 @@ func TestMCPServer_StdioTransport(t *testing.T) {
 	}
 	if resp.Error != nil {
 		t.Fatalf("unexpected ping error: %v", resp.Error)
+	}
+}
+
+func TestMCPHTTPFailsClosedWithoutAuthToken(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	srv := NewServer(Config{}, nil, nil, nil, nil, nil, nil, nil, logger)
+
+	handler := srv.HTTPHandler()
+
+	// With no auth token configured, every request must be rejected (fail closed).
+	for _, path := range []string{"/rpc", "/sse"} {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("%s: expected 503 when unconfigured, got %d", path, rec.Code)
+		}
 	}
 }
 

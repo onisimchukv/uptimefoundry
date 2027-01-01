@@ -26,7 +26,6 @@ database:
       graph_name: "opsfoundry_graph"
     vector:
       enabled: true
-      embedding_dimension: 768
 
 discovery:
   interval: 5m
@@ -41,11 +40,6 @@ discovery:
 
 ebpf:
   enabled: true
-  export_metrics: true
-  otlp_metrics_endpoint: "http://127.0.0.1:8428/opentelemetry/v1/metrics"
-  monitor_tls: false # Off by default per local policy ceiling; requires explicit host opt-in
-  capture_sql: false # Off by default; requires opt-in
-  ring_buffer_pages: 64
 
 telemetry:
   metrics:
@@ -54,25 +48,17 @@ telemetry:
       query_endpoint: "http://127.0.0.1:8428"
       query_timeout: 15s
       max_series: 2000
-    prometheus:
-      query_endpoint: "http://127.0.0.1:9090"
-      query_timeout: 15s
   logs:
     provider: loki
     loki:
       query_endpoint: "http://127.0.0.1:3100"
       query_timeout: 15s
-  traces:
-    provider: otel
-    otel:
-      endpoint: "http://127.0.0.1:4317"
 
 rag:
   enabled: true
   embedding_provider: local_tei # "local_tei", "ollama", or "mock"
   embedding_endpoint: "http://127.0.0.1:8081/embed"
   top_k: 4
-  similarity_threshold: 0.72
   sources:
     - path: "runbooks"
       type: "runbook"
@@ -83,19 +69,9 @@ mcp:
   server:
     enabled: true
     transports:
-      stdio: false
       sse:
-        enabled: false # SSE listener startup is not yet wired into the control-plane binary
+        enabled: false # Set true to start the dedicated MCP SSE listener
         port: 8082 # Reserved; embeddings use 8081 and the control plane uses 8080
-        auth_token_secret_ref: "uptimefoundry/mcp-token"
-  client:
-    enabled: false
-    servers:
-      - name: "github"
-        command: "npx"
-        args: ["-y", "@modelcontextprotocol/server-github"]
-        env:
-          GITHUB_PERSONAL_ACCESS_TOKEN_REF: "uptimefoundry/github-token"
 
 ai:
   enabled: false # Set true when Ollama / vLLM local inference endpoint is running
@@ -103,7 +79,6 @@ ai:
   endpoint: "http://127.0.0.1:11434/v1"
   model: "qwen2.5-coder:14b"
   request_timeout: 60s
-  max_context_tokens: 16384
 
 security:
   remediation:
