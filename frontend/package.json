@@ -1,6 +1,6 @@
 {
   "name": "uptimefoundry-web-console",
-  "version": "1.0.0",
+  "version": "0.2.0",
   "description": "UptimeFoundry Operator Web Console & Topology UI",
   "private": true,
   "scripts": {

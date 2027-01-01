@@ -50,7 +50,7 @@ UptimeFoundry combines traditional infrastructure monitoring with AI-powered ope
 
 ## Current Status
 
-**Platform Version:** v1.2 (Design & Early Implementation)
+**Platform Version:** v0.2.0-dev (post-v0.1.0; early implementation)
 
 UptimeFoundry is actively developed and contains working implementations of core AIOps components. The platform is designed for self-hosted deployment and follows an incremental adoption strategy.
 
@@ -231,10 +231,12 @@ The platform manages its own agents that:
 ## Repository Layout
 
 ```text
-cmd/                 Control plane, agent, CLI, and worker binaries
+cmd/                 Control plane, agent, actuator, CLI, and agentctl binaries
 configs/             Example configuration
 deploy/              Docker Compose, systemd, Kubernetes (Helm), RPM, SELinux
 docs/specs/          Versioned design specifications
+docs/archive/        Historical status reports (v0.1.0 era; reference only)
+frontend/            Next.js operator console
 internal/            Core AIOps components:
                      - Agent management
                      - Control plane
@@ -318,4 +320,4 @@ UptimeFoundry is open source and welcomes contributions. See [CONTRIBUTING.md](C
 
 - **GitHub:** [onisimchukv/uptimefoundry](https://github.com/onisimchukv/uptimefoundry)
 - **Issues:** Report bugs and feature requests
-- **Documentation:** See [docs/](docs/) for comprehensive guides
+- **Documentation:** See [AGENTS.md](AGENTS.md) for contributor/agent guidance and [docs/specs/](docs/specs/) for design specifications

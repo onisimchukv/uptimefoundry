@@ -48,7 +48,7 @@ import (
 )
 
 var (
-	version   = "v1.2.0-dev"
+	version   = "v0.2.0-dev"
 	buildTime = time.Now().UTC().Format(time.RFC3339)
 
 	// Repositories shared across main() and its handlers. Other repositories
@@ -1310,8 +1310,14 @@ func main() {
 			endTime := time.Now()
 			startTime := endTime.Add(-1 * time.Hour)
 
+			// Callers may override the LogQL selector; default to the standard job label.
+			logql := r.URL.Query().Get("query")
+			if logql == "" {
+				logql = `{job="loki"}`
+			}
+
 			req := telemetry.LogQuery{
-				Query: `{job="loki"}`,
+				Query: logql,
 				Start: startTime,
 				End:   endTime,
 				Limit: limit,

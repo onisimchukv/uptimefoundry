@@ -13,9 +13,9 @@ services:
     image: uptimefoundry/postgres-age-vector:16
     container_name: uptimefoundry-postgres
     environment:
-      POSTGRES_USER: opsfoundry
+      POSTGRES_USER: uptimefoundry
       POSTGRES_PASSWORD: ${UPTIMEFOUNDRY_DEV_DB_PASSWORD:?Set UPTIMEFOUNDRY_DEV_DB_PASSWORD to a local-only development password}
-      POSTGRES_DB: opsfoundry
+      POSTGRES_DB: uptimefoundry
     # Bind strictly to loopback interface (127.0.0.1) to prevent unintended external exposure
     ports:
       - "127.0.0.1:5432:5432"
@@ -23,7 +23,7 @@ services:
       - pgdata:/var/lib/postgresql/data
       - ../../migrations/001_initial_schema.sql:/docker-entrypoint-initdb.d/001_initial_schema.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U opsfoundry -d opsfoundry"]
+      test: ["CMD-SHELL", "pg_isready -U uptimefoundry -d uptimefoundry"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -44,7 +44,7 @@ services:
         condition: service_started
     environment:
       UPTIMEFOUNDRY_SERVER_LISTEN_ADDRESS: "0.0.0.0:8080"
-      UPTIMEFOUNDRY_DATABASE_DSN: "postgres://opsfoundry:${UPTIMEFOUNDRY_DEV_DB_PASSWORD:?Set UPTIMEFOUNDRY_DEV_DB_PASSWORD to a local-only development password}@postgres:5432/opsfoundry?sslmode=disable"
+      UPTIMEFOUNDRY_DATABASE_DSN: "postgres://uptimefoundry:${UPTIMEFOUNDRY_DEV_DB_PASSWORD:?Set UPTIMEFOUNDRY_DEV_DB_PASSWORD to a local-only development password}@postgres:5432/uptimefoundry?sslmode=disable"
       UPTIMEFOUNDRY_METRICS_VICTORIAMETRICS_ENDPOINT: "http://victoriametrics:8428"
       UPTIMEFOUNDRY_LOGS_LOKI_ENDPOINT: "http://loki:3100"
     ports:

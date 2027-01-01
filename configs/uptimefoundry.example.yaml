@@ -23,7 +23,7 @@ database:
   extensions:
     age:
       enabled: true
-      graph_name: "opsfoundry_graph"
+      graph_name: "uptimefoundry_graph"
     vector:
       enabled: true
 

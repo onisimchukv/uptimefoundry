@@ -15,7 +15,7 @@ import (
 )
 
 var (
-	agentVersion = "v1.3.0-dev"
+	agentVersion = "v0.2.0-dev"
 	buildTime    = time.Now().UTC().Format(time.RFC3339)
 )
 

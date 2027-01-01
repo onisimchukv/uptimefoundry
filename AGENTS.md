@@ -1,191 +1,160 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
 # AGENTS.md
 
-UptimeFoundry uses a memory-based approach for AI agents to provide long-term context and learning capabilities.
+Guidance for AI coding agents (and humans) working in this repository.
+`CLAUDE.md` is a pointer to this file — keep changes here, not in a duplicate.
 
-## Memory Banks
+## Project Overview
 
-Each bank is an isolated memory store (like a "brain" for one user/agent). Banks support:
-- **World facts**: General knowledge about the infrastructure
-- **Experience facts**: Personal experiences from incident responses
-- **Mental models**: Consolidated knowledge synthesized from facts
+UptimeFoundry is a self-hosted AIOps / SRE platform written in Go with a
+Next.js operator console. It provides:
 
-### Bank Configuration
+- **Control plane** (`cmd/uptimefoundry`): REST API, WebSocket hub, agent
+  enrollment CA, MCP gateway, user/JWT auth.
+- **Agent daemon** (`cmd/uptimefoundry-agent`): supervisor with WAL, policy
+  ceiling, capability probing, certificate lifecycle, actuator integration.
+- **Tooling**: `uptimefoundry-cli` (operator CLI), `uptimefoundry-agentctl`
+  (supervisor control over a Unix socket), `uptimefoundry-agent-actuator`
+  (privileged remediation runner).
+- **Investigation & RAG**: AI-driven incident investigation, evidence
+  correlation, pgvector/AGE-backed knowledge search (optional external
+  services: PostgreSQL+AGE+pgvector, VictoriaMetrics, Loki, TEI embeddings).
 
-Banks are configured via Bank Config API:
-```bash
-# Update bank configuration
-PATCH /api/v1/banks/{bank_id}/config
+## Repository Layout
+
+```text
+cmd/                     Binary entry points (5 binaries, see above)
+configs/                 Example configuration (uptimefoundry.example.yaml)
+deploy/                  docker-compose (dev stack), systemd, k8s manifests
+docs/specs/              Design specifications (versioned)
+docs/archive/            Historical status reports (stale; kept for reference)
+frontend/                Next.js operator console (pages router, TypeScript)
+internal/
+  adapters/              Discovery adapters (host, kubernetes, docker)
+  agent/                 Agent-side: supervisor, wal, policy, identity,
+                         capability, actuator, flows, redaction, protocol
+  controlplane/          Server-side: agent (CA/ingestion), http (handlers,
+                         middleware, rate limiting), ws (server, tickets)
+  core/                  models, ports (repository interfaces), topology
+  graph/                 Graph engines (Apache AGE + in-memory fallback)
+  investigation/         AI investigator + evidence correlator
+  mcp/                   Model Context Protocol server/client/protocol
+  rag/                   Indexer, embeddings, graphrag
+  storage/postgres/      Repositories + embedded SQL migrator
+  telemetry/             Metrics (VictoriaMetrics) and logs (Loki) providers
+  auth/                  RS256 JWT manager
+migrations/              Embedded SQL migrations (auto-applied at startup)
+scripts/                 generate-sbom.go
 ```
 
-Configuration includes:
-- **Dispositions**: Skepticism, literalism, empathy traits (1-5 scale)
-- **Reflect mission**: Background task for reflection operations
-- **LLM settings**: Provider, model, API key, base URL
-- **Operation settings**: Retain mode, chunk size, etc.
-
-### Bank Isolation
-
-Bank isolation is strict - no cross-bank data leakage. Each bank operates independently with its own:
-- Memory stores
-- Mental models
-- Dispositions
-- Configuration
-
-### Legacy Endpoints
-
-The profile and background endpoints are retired (return HTTP 410) in favor of Bank Config.
-
-## Memory Operations
-
-### Retain (Store Memories)
-
-Store memories, extracts facts/entities/relationships, supports document chunking:
-```bash
-POST /api/v1/banks/{bank_id}/memories/retain
-{
-  "content": "Incident details...",
-  "metadata": {
-    "harness": "uptimefoundry-agent",
-    "incident_id": "inc-123"
-  }
-}
-```
-
-### Recall (Retrieve Memories)
-
-Retrieve memories via multiple strategies:
-- Semantic search
-- BM25 keyword search
-- Graph-based retrieval
-- Temporal filtering
+## Build & Test
 
 ```bash
-POST /api/v1/banks/{bank_id}/memories/recall
-{
-  "query": "production database outage",
-  "filters": {
-    "time_range": "24h",
-    "severity": ["critical", "high"]
-  }
-}
+make build        # all five binaries into bin/
+make test         # go test -v -race ./...
+make lint         # go vet ./...
+make vulncheck    # govulncheck ./...
+
+# Or directly:
+go build ./... && go vet ./... && go test ./...
+
+# Frontend (Node 20+):
+cd frontend && npm ci && npm run lint && npm run type-check && npm run build
 ```
 
-### Reflect (Disposition-aware Reasoning)
+Local dev stack: `export UPTIMEFOUNDRY_DEV_DB_PASSWORD=... && make docker-up`
+(PostgreSQL 16 with AGE + pgvector; see `deploy/docker-compose/docker-compose.dev.yml`).
 
-Use memories and mental models for reasoning:
-```bash
-POST /api/v1/banks/{bank_id}/reflect
-{
-  "context": "Current incident situation...",
-  "question": "What should we investigate first?"
-}
-```
+**Formatting caveat:** many legacy files have unsorted imports (`gofmt -l`
+flags ~50 files at HEAD). Do not mass-reformat unrelated files; keep code you
+touch gofmt-clean.
 
-### Pages
+**Version injection:** release tooling (`Dockerfile`, `.github/workflows/release.yml`)
+overrides `version`/`buildTime`/`agentVersion`/`ctlVersion`/`cliVersion` via
+`-ldflags -X`. Keep the default dev version (`v0.2.0-dev`) in sync across
+`cmd/*/main.go`, the Dockerfile `ARG VERSION`, and `frontend/package.json`.
 
-Tree of auto-refreshing synthetic documents (mental models) synthesized from bank observations:
-- Searchable
-- Exportable as markdown
-- Mountable read-only to filesystem via `uptimefoundry-cli fs mount`
+## CI Gates (all must pass)
 
-## Coding Agents
+`.github/workflows/ci.yml` runs: `go vet`, golangci-lint
+(`gosec,govet,errcheck,staticcheck,unused,gocritic`), `govulncheck`,
+`go test -race`, gitleaks, CodeQL (Go), and frontend lint/type-check/build.
 
-UptimeFoundry supports multiple AI coding agents through the harness system. Each agent stamps documents with its ID for attribution.
+## Code Conventions
 
-### Supported Harnesses
+- **License header:** every Go file starts with
+  `// SPDX-License-Identifier: Apache-2.0` (same for Markdown/YAML where present).
+- **Tests:** standard `testing` package, colocated `*_test.go` files. No
+  external assertion libraries on the Go side. Security-relevant behavior
+  (auth, rate limiting, WS upgrades) gets explicit regression tests.
+- **Config:** fields live in `internal/config/config.go`; env overrides are
+  applied in `Load()`. Only add fields that code actually reads — dead config
+  fields were removed in the v0.2.0-dev cleanup.
+- **API changes** must touch all layers: handler (`cmd/uptimefoundry/main.go`
+  or `internal/controlplane/http/`) → ports (`internal/core/ports/`) →
+  Postgres repo (`internal/storage/postgres/`) → frontend client
+  (`frontend/src/lib/api.ts`). Backend records are snake_case; the frontend
+  adapts them to camelCase UI types inside `api.ts` (see the investigation
+  adapter there).
+- **Migrations:** forward-only SQL in `migrations/`, applied automatically at
+  startup via the embedded FS (`internal/storage/postgres/migrator.go`).
+  There is no migrations CLI and no down/rollback path — design accordingly.
 
-The following coding agents are supported:
-- amp
-- antigravity-cli
-- claude-code
-- cline-cli
-- codebuddy
-- codex
-- copilot-cli
-- cursor-cli
-- dcode
-- devin-cli
-- dsh
-- factory-droid
-- grok-build
-- kilo
-- kimi-code
-- omo
-- opencode
-- opencode2
-- pi
-- prime-agent
-- qwen-code
-- traecode
-- workbuddy
-- zcode
+## Security Model (current, verified)
 
-### Adding New Integrations
-
-Every new integration must:
-1. Write tests that simulate or exercise the external system
-2. Add a test job in `.github/workflows/test.yml`
-3. Add the integration name to `VALID_INTEGRATIONS` in `scripts/release-integration.sh`
-4. Follow project code standards (Python style, type safety, no raw dicts)
-
-### Attribution
-
-When an agent retains a document:
-- `metadata.harness = "<id>"` — authoritative field
-- Tag `harness:<id>` — for filtering in document lists
-
-The control plane resolves the value and renders the appropriate harness logo.
-
-## Testing
-
-### Unit Tests
-Most tests are deterministic (MockLLM, pure functions) — assert directly.
-
-### LLM Behavior Tests
-When testing how the model interprets prompts:
-1. Mark test module with `// LLM behavior test` comment
-2. Call the real pipeline with test inputs
-3. Assert with behavioral criteria, not string matching
-
-```go
-// LLM behavior test
-func TestLLMInterpretsPrompts(t *testing.T) {
-    response, err := llmService.Complete(ctx, prompt)
-    assert.NoError(t, err)
-    assert.Contains(t, response, "infrastructure")
-}
-```
-
-### Integration Tests
-User-facing capabilities need integration tests:
-- Test against a running control plane instance
-- Use test database with test data
-- Verify end-to-end workflows
-
-### Blackbox Tests
-User-facing capabilities need blackbox tests in `tests/`:
-- Drive a real `uptimefoundry` process through the published client
-- No database access, no engine access
-- Catch bugs in the seam between steps
+- **Operator API:** RS256 JWTs (short-lived access + rotating refresh tokens),
+  optional static token (`security.auth_token` / `UPTIMEFOUNDRY_AUTH_TOKEN`),
+  RBAC (admin/operator/viewer). The login endpoint is rate limited per client
+  IP (burst 5, sustained ~1 request/5s → HTTP 429).
+- **Agent channel:** agents enroll with a bootstrap token and receive a
+  certificate from the control-plane CA. Message ingestion only accepts
+  enrolled agent IDs and CA renewal fails closed without a matching
+  non-empty host fingerprint. **The agent HTTP transport currently has no
+  mTLS** — the server logs a startup warning; deploy behind a TLS/mTLS proxy.
+- **MCP gateway:** requires a bearer token (`UPTIMEFOUNDRY_MCP_AUTH_TOKEN` or
+  `security.auth_token`); fails closed with HTTP 503 when unconfigured. Stdio
+  MCP (`-mcp` flag) is local and unaffected.
+- **Redaction:** agent-side redaction engine scrubs PII/secrets from outputs.
+- Vulnerabilities: report privately per [SECURITY.md](SECURITY.md).
 
 ## Environment Variables
 
-Common server settings:
-- `UPTIMEFOUNDRY_SERVER_LISTEN_ADDRESS`: Server listen address (default: :8888)
-- `UPTIMEFOUNDRY_DATABASE_DSN`: PostgreSQL connection string
-- `UPTIMEFOUNDRY_METRICS_VICTORIAMETRICS_ENDPOINT`: VictoriaMetrics endpoint for metrics
-- `UPTIMEFOUNDRY_LOGS_LOKI_ENDPOINT`: Loki endpoint for log aggregation
-- `UPTIMEFOUNDRY_AUTH_TOKEN`: Authentication token for API access
-- `UPTIMEFOUNDRY_REMEDIATION_SECRET_KEY`: Secret key for remediation actions
-- `UPTIMEFOUNDRY_DOCKER_HOST`: Docker socket or host for container integration
-- `UPTIMEFOUNDRY_LLM_PROVIDER`: LLM provider (openai, anthropic, gemini, etc.)
-- `UPTIMEFOUNDRY_LLM_API_KEY`: API key for LLM providers that require one
-- `UPTIMEFOUNDRY_LLM_MODEL`: LLM model name (provider-specific defaults apply)
-- `UPTIMEFOUNDRY_EMBEDDINGS_PROVIDER`: Embeddings provider (local, tei, onnx, etc.)
-- `UPTIMEFOUNDRY_RERANKER_PROVIDER`: Reranker provider (local, tei, cohere, etc.)
-- `UPTIMEFOUNDRY_ACTUATOR_STATE_DIR`: State directory for agent actuator
-- `UPTIMEFOUNDRY_ACTUATOR_SOCKET`: Socket path for actuator communication
+Read by `internal/config/config.go` `Load()` and `cmd/uptimefoundry/main.go`:
 
-## Changelog Policy
+| Variable | Purpose |
+| --- | --- |
+| `UPTIMEFOUNDRY_SERVER_LISTEN_ADDRESS` | Control plane bind address |
+| `UPTIMEFOUNDRY_DATABASE_DSN` | PostgreSQL DSN |
+| `UPTIMEFOUNDRY_METRICS_VICTORIAMETRICS_ENDPOINT` | Metrics query endpoint |
+| `UPTIMEFOUNDRY_LOGS_LOKI_ENDPOINT` | Loki query endpoint |
+| `UPTIMEFOUNDRY_AUTH_TOKEN` | Static operator API token |
+| `UPTIMEFOUNDRY_JWT_PRIVATE_KEY_PATH` | RS256 signing key |
+| `UPTIMEFOUNDRY_WS_ALLOWED_ORIGINS` | Comma-separated WebSocket origins |
+| `UPTIMEFOUNDRY_REMEDIATION_SECRET_KEY` | Remediation approval HMAC key |
+| `UPTIMEFOUNDRY_MCP_AUTH_TOKEN` | MCP gateway bearer token |
+| `UPTIMEFOUNDRY_DOCKER_HOST` (or `DOCKER_HOST`) | Docker endpoint for discovery |
+| `UPTIMEFOUNDRY_DEV_DB_PASSWORD` | Dev compose stack only |
 
-Never add "Unreleased" entries to changelogs. Changelog entries are written by the release script when a version is actually cut. If a bug fix or feature needs documenting before release, describe it in the PR/commit — the release tooling will surface it in the published changelog section.
+## Versioning & Changelog
+
+- Semantic Versioning; releases are git tags (`vX.Y.Z`) and the release
+  workflow builds signed binaries + SBOM.
+- `CHANGELOG.md` follows Keep a Changelog: record notable changes under
+  `[Unreleased]`; the release process cuts it into a version section.
+- Historical spec docs in `docs/specs/` reference planned versions
+  (v1.1/v1.2/v1.3); those are design intent, not released versions.
+
+## Things That Do NOT Exist (do not invent)
+
+Older documentation described features this repository never had. If a task
+or prompt references any of the following, treat it as stale and say so:
+
+- Memory banks / `retain` / `recall` / `reflect` APIs, dispositions, pages.
+- Coding-agent "harness" registry, `scripts/release-integration.sh`,
+  `.github/workflows/test.yml`.
+- `uptimefoundry-cli fs mount`.
+- A migrations CLI (`go run ./migrations run|create|status|undo`).
+- General API rate limiting beyond the login limiter, or security-header
+  middleware.
+- `UPTIMEFOUNDRY_LLM_*` / `UPTIMEFOUNDRY_EMBEDDINGS_*` environment variables.

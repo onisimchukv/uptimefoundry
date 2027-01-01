@@ -189,7 +189,7 @@ func DefaultConfig() *Config {
 			Extensions: ExtensionsConfig{
 				AGE: AGEExtensionConfig{
 					Enabled:   true,
-					GraphName: "opsfoundry_graph",
+					GraphName: "uptimefoundry_graph",
 				},
 				Vector: VectorExtensionConfig{
 					Enabled: true,

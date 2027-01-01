@@ -20,7 +20,7 @@ import (
 )
 
 var (
-	cliVersion = "v1.2.0-dev"
+	cliVersion = "v0.2.0-dev"
 	client     = &http.Client{Timeout: 15 * time.Second}
 )
 

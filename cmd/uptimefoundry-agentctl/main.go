@@ -18,7 +18,7 @@ import (
 )
 
 var (
-	ctlVersion = "v1.3.0-dev"
+	ctlVersion = "v0.2.0-dev"
 )
 
 func main() {

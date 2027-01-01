@@ -8,7 +8,61 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
-## [Unreleased] — v0.1.0
+## [Unreleased]
+
+### Security
+- **Agent channel hardening:** message ingestion now rejects unenrolled agents
+  (fail-closed with 403), CA certificate renewal requires a matching non-empty
+  host fingerprint, and duplicate enrollment of an agent identity is detected.
+  The control plane logs a startup warning that the agent HTTP transport has no
+  mTLS; deployments should terminate TLS/mTLS at a proxy.
+- **MCP gateway fails closed:** the SSE/HTTP MCP transport returns 503 when no
+  auth token is configured instead of serving unauthenticated.
+- **Login rate limiting:** per-client-IP token bucket on the user auth endpoint
+  (burst 5, ~1 request/5s sustained; HTTP 429 with `Retry-After`).
+  `X-Forwarded-For` is deliberately not trusted.
+
+### Added
+- `GET /api/v1/investigations` (without `id`) lists investigations with
+  `status`/`limit`/`offset` filtering and `{investigations,total,hasNextPage}`
+  pagination, backed by a new `ListInvestigations` repository method.
+- Regression tests: WebSocket upgrade through `MetricsMiddleware`, unenrolled
+  agent rejection, fail-closed CA renewal, MCP fail-closed, rate limiter.
+- `frontend/src/lib/api.ts`: adapter layer mapping backend snake_case
+  investigation records to UI types (including a `failed` status).
+
+### Fixed
+- **WebSocket hijacking:** `statusRecorder` now implements `http.Hijacker` and
+  `io.ReaderFrom`, so gorilla WebSocket upgrades work through
+  `MetricsMiddleware` (previously upgrades silently failed).
+- `getTopology()` now targets the correct `/topology` endpoint with
+  `format`/`depth`/`cluster-id` parameters.
+- Dockerfile and release workflow `-ldflags -X` paths corrected to the real
+  package paths (`cmd/uptimefoundry.version`, etc.); removed the nonexistent
+  `vcsRef` injection.
+- Removed a duplicate `defer cancel()` in the MCP SSE transport.
+
+### Changed
+- **Version reconciliation:** all binaries, the Dockerfile, and the frontend
+  now default to `v0.2.0-dev` (previously an inconsistent mix of `v1.2.0-dev`
+  / `v1.3.0-dev` that never matched the actual `v0.1.0` tag).
+- Default graph name renamed `opsfoundry_graph` → `uptimefoundry_graph`
+  (config default, AGE engine fallback, example config, dev compose).
+  Deployments relying on the default should migrate the graph or set
+  `graph.name` explicitly.
+- `/logs` endpoint accepts an optional `query` parameter to override the
+  default LogQL selector (previously hardcoded `{job="loki"}`).
+- Dead code removed: unused `AuthMiddleware`, dead frontend API functions
+  (`initiateAction`, `updateRemediationProgress`, `addRemediationLog`,
+  `followLogs`), shadowed package variables in `cmd/uptimefoundry/main.go`.
+- Removed 16 unread config fields and their example-YAML keys.
+- Documentation: `AGENTS.md` rewritten to match the actual repository;
+  `CLAUDE.md` reduced to a pointer; stale v0.1.0-era status reports archived
+  under `docs/archive/`.
+
+---
+
+## [v0.1.0] - 2026-11-01
 
 > **Status:** Early implementation — core agent loop functional; eBPF, GraphRAG,
 > and MCP are design-complete with initial implementations requiring external
@@ -73,4 +127,5 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
-[Unreleased]: https://github.com/onisimchukv/uptimefoundry/compare/HEAD...HEAD
+[Unreleased]: https://github.com/onisimchukv/uptimefoundry/compare/v0.1.0...HEAD
+[v0.1.0]: https://github.com/onisimchukv/uptimefoundry/releases/tag/v0.1.0

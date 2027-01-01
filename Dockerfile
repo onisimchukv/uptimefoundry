@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Build arguments for versioning - must be at the top before any FROM
-ARG VERSION=1.2.0-dev
+ARG VERSION=0.2.0-dev
 ARG BUILD_DATE
 ARG VCS_REF
 

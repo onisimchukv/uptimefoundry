@@ -26,7 +26,7 @@ var _ graph.GraphEngine = (*Engine)(nil)
 // New creates a new Apache AGE graph engine.
 func New(pool *pgxpool.Pool, graphName string, logger *slog.Logger) *Engine {
 	if graphName == "" {
-		graphName = "opsfoundry_graph"
+		graphName = "uptimefoundry_graph"
 	} else {
 		graphName = sanitizeCypherIdentifier(graphName)
 	}
