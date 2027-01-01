@@ -18,8 +18,8 @@ import (
 	"time"
 
 	"github.com/onisimchukv/uptimefoundry/internal/adapters"
-	"github.com/onisimchukv/uptimefoundry/internal/agent/actuator"
 	"github.com/onisimchukv/uptimefoundry/internal/adapters/host"
+	"github.com/onisimchukv/uptimefoundry/internal/agent/actuator"
 	"github.com/onisimchukv/uptimefoundry/internal/agent/capability"
 	"github.com/onisimchukv/uptimefoundry/internal/agent/flows"
 	"github.com/onisimchukv/uptimefoundry/internal/agent/identity"
@@ -43,27 +43,26 @@ type Config struct {
 
 // Supervisor coordinates agent lifecycle, unprivileged discovery, WAL, and control plane streaming.
 type Supervisor struct {
-	cfg            Config
-	id             *identity.Identity
-	localPolicy    *policy.LocalPolicy
-	remotePolicy   *policy.RemotePolicy
-	effective      *policy.EffectivePolicy
-	prober         *capability.Prober
-	capability     *capability.Report
-	wal            *wal.WAL
-	hostAdapter    adapters.DiscoveryAdapter
-	obiWrapper     *obi.Wrapper
-	flowTable      *flows.Table
-	dnsTracker     *flows.DNSTracker
-	watchdog       *Watchdog
-	ipcListener    net.Listener
-	logger         *slog.Logger
-	httpClient     *http.Client
-	connected      bool
-	lastContact    time.Time
-	streamEpoch    uint64
-	mu             sync.RWMutex
-	cancel         context.CancelFunc
+	cfg          Config
+	id           *identity.Identity
+	localPolicy  *policy.LocalPolicy
+	remotePolicy *policy.RemotePolicy
+	effective    *policy.EffectivePolicy
+	prober       *capability.Prober
+	capability   *capability.Report
+	wal          *wal.WAL
+	hostAdapter  adapters.DiscoveryAdapter
+	obiWrapper   *obi.Wrapper
+	flowTable    *flows.Table
+	dnsTracker   *flows.DNSTracker
+	watchdog     *Watchdog
+	ipcListener  net.Listener
+	logger       *slog.Logger
+	httpClient   *http.Client
+	connected    bool
+	lastContact  time.Time
+	mu           sync.RWMutex
+	cancel       context.CancelFunc
 }
 
 // New creates a new agent supervisor.
@@ -142,7 +141,8 @@ func (s *Supervisor) Start(ctx context.Context) error {
 
 	// 3. Load Certificate if already enrolled
 	cert, rawPEM, err := identity.LoadCertificate(s.id.CertPath)
-	if err == nil {
+	switch {
+	case err == nil:
 		s.id.Certificate = cert
 		s.id.RawCertPEM = rawPEM
 		s.id.ExpiresAt = cert.NotAfter
@@ -151,7 +151,7 @@ func (s *Supervisor) Start(ctx context.Context) error {
 			slog.String("agent_id", s.id.AgentID),
 			slog.Time("expires_at", s.id.ExpiresAt),
 		)
-	} else if s.cfg.BootstrapToken != "" {
+	case s.cfg.BootstrapToken != "":
 		s.logger.Info("enrolling agent with bootstrap token",
 			slog.String("fingerprint", fingerprint),
 		)
@@ -159,7 +159,7 @@ func (s *Supervisor) Start(ctx context.Context) error {
 		if err := s.enroll(ctx); err != nil {
 			s.logger.Warn("enrollment attempt failed; will retry in background", slog.Any("error", err))
 		}
-	} else {
+	default:
 		s.logger.Warn("agent un-enrolled and no bootstrap token provided; running in local inspection mode")
 	}
 
@@ -231,7 +231,7 @@ func (s *Supervisor) enroll(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("enrollment http call: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		var errResp map[string]string
@@ -341,14 +341,14 @@ func (s *Supervisor) drainWAL(ctx context.Context, endpoint string) {
 					go s.handleAssignedTask(ctx, srvMsg.Task)
 				}
 			}
-			resp.Body.Close()
+			_ = resp.Body.Close()
 
 			s.mu.Lock()
 			s.connected = true
 			s.lastContact = time.Now()
 			s.mu.Unlock()
 		} else {
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			s.mu.Lock()
 			s.connected = false
 			s.mu.Unlock()
@@ -619,14 +619,14 @@ func (s *Supervisor) handleShedChange(oldLevel, newLevel ShedLevel) {
 // startIPC creates the local Unix domain socket HTTP listener.
 func (s *Supervisor) startIPC() error {
 	_ = os.Remove(s.cfg.SocketPath)
-	_ = os.MkdirAll(filepath.Dir(s.cfg.SocketPath), 0755)
+	_ = os.MkdirAll(filepath.Dir(s.cfg.SocketPath), 0750)
 
 	listener, err := net.Listen("unix", s.cfg.SocketPath)
 	if err != nil {
 		return err
 	}
 	s.ipcListener = listener
-	_ = os.Chmod(s.cfg.SocketPath, 0660)
+	_ = os.Chmod(s.cfg.SocketPath, 0600)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/status", func(w http.ResponseWriter, r *http.Request) {
@@ -656,7 +656,8 @@ func (s *Supervisor) startIPC() error {
 	})
 
 	go func() {
-		_ = http.Serve(listener, mux)
+		srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+		_ = srv.Serve(listener)
 	}()
 
 	return nil
@@ -807,7 +808,7 @@ func (s *Supervisor) RenewCertificate(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("dispatch renewal request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("renewal rejected by control plane: status %d", resp.StatusCode)
@@ -969,7 +970,7 @@ func (s *Supervisor) ExecuteTask(ctx context.Context, task *protocol.TaskPayload
 			CompletedAt:  time.Now().UTC(),
 		}, nil
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	var execResult actuator.ExecutionResult
 	if err := json.NewDecoder(resp.Body).Decode(&execResult); err != nil {

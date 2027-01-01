@@ -70,7 +70,7 @@ func NewFileAuditLogger(path string) (*AuditLogger, error) {
 	lastHash := "GENESIS_ROOT_00000000000000000000000000000000000000000000000000000000"
 	var sequence uint64
 
-	if existing, err := os.ReadFile(path); err == nil && len(existing) > 0 {
+	if existing, err := os.ReadFile(path); err == nil && len(existing) > 0 { //nolint:gosec // G304: path is the operator-configured audit log location
 		lines := strings.Split(strings.TrimSpace(string(existing)), "\n")
 		for i := len(lines) - 1; i >= 0; i-- {
 			line := strings.TrimSpace(lines[i])
@@ -86,7 +86,7 @@ func NewFileAuditLogger(path string) (*AuditLogger, error) {
 		}
 	}
 
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600) //nolint:gosec // G304: path is the operator-configured audit log location
 	if err != nil {
 		return nil, fmt.Errorf("open audit log file: %w", err)
 	}

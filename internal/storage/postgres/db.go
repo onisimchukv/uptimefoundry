@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	pgxvec "github.com/pgvector/pgvector-go/pgx"
 
@@ -17,10 +16,10 @@ import (
 
 // DB wraps the PostgreSQL connection pool and health checks.
 type DB struct {
-	Pool        *pgxpool.Pool
-	Logger      *slog.Logger
-	HasAGE      bool
-	HasVector   bool
+	Pool      *pgxpool.Pool
+	Logger    *slog.Logger
+	HasAGE    bool
+	HasVector bool
 }
 
 // New connects to PostgreSQL using the provided configuration and initializes type handlers.
@@ -31,19 +30,17 @@ func New(ctx context.Context, cfg *config.DatabaseConfig, logger *slog.Logger) (
 	}
 
 	if cfg.MaxOpenConnections > 0 {
-		poolCfg.MaxConns = int32(cfg.MaxOpenConnections)
+		poolCfg.MaxConns = int32(cfg.MaxOpenConnections) //nolint:gosec // G115: operator-configured pool size; overflow requires an absurd config value
 	}
 	if cfg.MaxIdleConnections > 0 {
-		poolCfg.MinConns = int32(cfg.MaxIdleConnections)
+		poolCfg.MinConns = int32(cfg.MaxIdleConnections) //nolint:gosec // G115: operator-configured pool size; overflow requires an absurd config value
 	}
 	if cfg.ConnMaxLifetime > 0 {
 		poolCfg.MaxConnLifetime = cfg.ConnMaxLifetime
 	}
 
 	// Register pgvector data types for all connections in pool
-	poolCfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
-		return pgxvec.RegisterTypes(ctx, conn)
-	}
+	poolCfg.AfterConnect = pgxvec.RegisterTypes
 
 	connectCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -94,13 +91,4 @@ func (db *DB) detectExtensions(ctx context.Context) {
 // Ping verifies active connectivity.
 func (db *DB) Ping(ctx context.Context) error {
 	return db.Pool.Ping(ctx)
-}
-
-// scanner is a wrapper around pgx.Row that implements the database/sql Scanner interface.
-type scanner struct {
-	row pgx.Row
-}
-
-func (s *scanner) Scan(dest ...any) error {
-	return s.row.Scan(dest...)
 }

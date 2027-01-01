@@ -27,17 +27,16 @@ type EventBus struct {
 	topologyChan chan TopologyEvent
 	incidentChan chan IncidentEvent
 	agentChan    chan AgentEvent
-	mu           sync.RWMutex
 }
 
 // TopologyEvent represents a topology change event
 type TopologyEvent struct {
-	EventType  string                 `json:"event_type"`
-	ClusterID  string                 `json:"cluster_id"`
-	Nodes      []*models.Agent        `json:"nodes,omitempty"`
-	Edges      []*models.AgentRelationship `json:"edges,omitempty"`
-	Timestamp  time.Time              `json:"timestamp"`
-	Version    string                 `json:"version"`
+	EventType string                      `json:"event_type"`
+	ClusterID string                      `json:"cluster_id"`
+	Nodes     []*models.Agent             `json:"nodes,omitempty"`
+	Edges     []*models.AgentRelationship `json:"edges,omitempty"`
+	Timestamp time.Time                   `json:"timestamp"`
+	Version   string                      `json:"version"`
 }
 
 // IncidentEvent represents an incident event
@@ -60,7 +59,7 @@ type AgentEvent struct {
 // NewBroadcastManager creates a new broadcast manager
 func NewBroadcastManager(server *Server, logger *slog.Logger) *BroadcastManager {
 	return &BroadcastManager{
-		server:       server,
+		server: server,
 		eventBus: &EventBus{
 			topologyChan: make(chan TopologyEvent, 100),
 			incidentChan: make(chan IncidentEvent, 100),
@@ -281,12 +280,12 @@ func (ts *TopologySyncer) SyncTopology(ctx context.Context, clusterID string) {
 	// Broadcast deltas
 	if len(deltas.nodesAdded) > 0 || len(deltas.nodesRemoved) > 0 || len(deltas.edgesAdded) > 0 || len(deltas.edgesRemoved) > 0 {
 		event := TopologyEvent{
-			EventType:  "topology:delta",
-			ClusterID:  clusterID,
-			Nodes:      deltas.nodesAdded,
-			Edges:      deltas.edgesAdded,
-			Timestamp:  time.Now(),
-			Version:    ts.cache.version,
+			EventType: "topology:delta",
+			ClusterID: clusterID,
+			Nodes:     deltas.nodesAdded,
+			Edges:     deltas.edgesAdded,
+			Timestamp: time.Now(),
+			Version:   ts.cache.version,
 		}
 		ts.broadcastManager.BroadcastTopology(ctx, event)
 	}
@@ -349,10 +348,10 @@ func (ts *TopologySyncer) getSnapshot(ctx context.Context, clusterID string) (*T
 
 // Deltas represents topology changes
 type Deltas struct {
-	nodesAdded     []*models.Agent
-	nodesRemoved   []*models.Agent
-	edgesAdded     []*models.AgentRelationship
-	edgesRemoved   []*models.AgentRelationship
+	nodesAdded   []*models.Agent
+	nodesRemoved []*models.Agent
+	edgesAdded   []*models.AgentRelationship
+	edgesRemoved []*models.AgentRelationship
 }
 
 // ============================================================================

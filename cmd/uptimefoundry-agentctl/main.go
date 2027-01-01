@@ -89,37 +89,38 @@ func handleStatus(client *http.Client) {
 		fmt.Printf("Error: failed to connect to agent supervisor at unix socket: %v\n", err)
 		os.Exit(1)
 	}
-	defer resp.Body.Close()
 
 	var status map[string]any
 	if err := json.NewDecoder(resp.Body).Decode(&status); err != nil {
+		_ = resp.Body.Close()
 		fmt.Printf("Error decoding status json: %v\n", err)
 		os.Exit(1)
 	}
+	_ = resp.Body.Close()
 
 	fmt.Println("\n=======================================================")
 	fmt.Println(" UPTIMEFOUNDRY-AGENT OPERATIONAL STATUS (v1.3)")
 	fmt.Println("=======================================================")
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintf(w, "Agent ID:\t%v\n", status["agent_id"])
-	fmt.Fprintf(w, "Host Fingerprint:\t%v\n", status["host_fingerprint"])
-	fmt.Fprintf(w, "Operational Tier:\t%v (Tier %v)\n", status["tier"], status["tier_number"])
-	fmt.Fprintf(w, "Control Plane Connected:\t%v\n", status["connected"])
-	fmt.Fprintf(w, "WAL Buffer Size:\t%v bytes\n", status["wal_bytes"])
-	fmt.Fprintf(w, "Unacknowledged Records:\t%v\n", status["unacked_messages"])
-	fmt.Fprintf(w, "Shed Level:\t%v / 4\n", status["shed_level"])
-	fmt.Fprintf(w, "Kill Switch Active:\t%v\n", status["kill_switch"])
-	fmt.Fprintf(w, "Certificate Expiry:\t%v\n", status["certificate_expiry"])
+	_, _ = fmt.Fprintf(w, "Agent ID:\t%v\n", status["agent_id"])
+	_, _ = fmt.Fprintf(w, "Host Fingerprint:\t%v\n", status["host_fingerprint"])
+	_, _ = fmt.Fprintf(w, "Operational Tier:\t%v (Tier %v)\n", status["tier"], status["tier_number"])
+	_, _ = fmt.Fprintf(w, "Control Plane Connected:\t%v\n", status["connected"])
+	_, _ = fmt.Fprintf(w, "WAL Buffer Size:\t%v bytes\n", status["wal_bytes"])
+	_, _ = fmt.Fprintf(w, "Unacknowledged Records:\t%v\n", status["unacked_messages"])
+	_, _ = fmt.Fprintf(w, "Shed Level:\t%v / 4\n", status["shed_level"])
+	_, _ = fmt.Fprintf(w, "Kill Switch Active:\t%v\n", status["kill_switch"])
+	_, _ = fmt.Fprintf(w, "Certificate Expiry:\t%v\n", status["certificate_expiry"])
 
 	if conflicts, ok := status["policy_conflicts"].([]any); ok && len(conflicts) > 0 {
-		fmt.Fprintf(w, "Policy Conflicts:\t%d conflicts detected\n", len(conflicts))
+		_, _ = fmt.Fprintf(w, "Policy Conflicts:\t%d conflicts detected\n", len(conflicts))
 		for _, c := range conflicts {
-			fmt.Fprintf(w, "  - %v\n", c)
+			_, _ = fmt.Fprintf(w, "  - %v\n", c)
 		}
 	} else {
-		fmt.Fprintln(w, "Policy Conflicts:\t0 (ceiling respected)")
+		_, _ = fmt.Fprintln(w, "Policy Conflicts:\t0 (ceiling respected)")
 	}
-	w.Flush()
+	_ = w.Flush()
 	fmt.Println("=======================================================")
 }
 
@@ -129,9 +130,9 @@ func handlePolicyShow(client *http.Client) {
 		fmt.Printf("Error: failed to connect to agent supervisor: %v\n", err)
 		os.Exit(1)
 	}
-	defer resp.Body.Close()
 
 	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
 	var formatted bytes.Buffer
 	_ = json.Indent(&formatted, body, "", "  ")
 	fmt.Println(formatted.String())
@@ -144,10 +145,10 @@ func handleDiagnostics(client *http.Client) {
 		fmt.Printf("Error: %v\n", err)
 		os.Exit(1)
 	}
-	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
 		fmt.Printf("Error (%d): %s\n", resp.StatusCode, string(body))
 		os.Exit(1)
 	}
@@ -158,6 +159,7 @@ func handleDiagnostics(client *http.Client) {
 	}
 
 	data, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
 	if err != nil {
 		fmt.Printf("Error reading diagnostics bundle: %v\n", err)
 		os.Exit(1)

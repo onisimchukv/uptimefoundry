@@ -84,7 +84,7 @@ func (c *Client) QueryInstant(ctx context.Context, query string, at time.Time) (
 	if err != nil {
 		return nil, fmt.Errorf("execute instant query against %s: %w", c.endpoint, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("victoriametrics returned status %d", resp.StatusCode)
@@ -154,7 +154,7 @@ func (c *Client) QueryRange(ctx context.Context, query string, start, end time.T
 	if err != nil {
 		return nil, fmt.Errorf("execute range query against %s: %w", c.endpoint, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("victoriametrics returned status %d", resp.StatusCode)
@@ -212,7 +212,7 @@ func (c *Client) HealthCheck(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("health check connectivity failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("victoriametrics health endpoint returned status %d", resp.StatusCode)

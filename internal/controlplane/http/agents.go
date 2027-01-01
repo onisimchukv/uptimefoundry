@@ -14,27 +14,27 @@ import (
 
 // AgentResponse represents an agent in API responses
 type AgentResponse struct {
-	AgentID         string                    `json:"agent_id"`
-	EnvironmentID   string                    `json:"environment_id"`
-	AgentType       models.AgentType          `json:"agent_type"`
-	HostFingerprint string                    `json:"host_fingerprint"`
-	Tier            int            `json:"tier"`
-	HealthStatus    models.AgentStatus        `json:"health_status"`
-	Capabilities    map[string]any            `json:"capabilities,omitempty"`
-	StartedAt       time.Time                 `json:"started_at"`
-	LastHeartbeatAt time.Time                 `json:"last_heartbeat_at"`
-	LastSeen        time.Time                 `json:"last_seen"`
-	CreatedAt       time.Time                 `json:"created_at"`
-	UpdatedAt       time.Time                 `json:"updated_at"`
+	AgentID         string             `json:"agent_id"`
+	EnvironmentID   string             `json:"environment_id"`
+	AgentType       models.AgentType   `json:"agent_type"`
+	HostFingerprint string             `json:"host_fingerprint"`
+	Tier            int                `json:"tier"`
+	HealthStatus    models.AgentStatus `json:"health_status"`
+	Capabilities    map[string]any     `json:"capabilities,omitempty"`
+	StartedAt       time.Time          `json:"started_at"`
+	LastHeartbeatAt time.Time          `json:"last_heartbeat_at"`
+	LastSeen        time.Time          `json:"last_seen"`
+	CreatedAt       time.Time          `json:"created_at"`
+	UpdatedAt       time.Time          `json:"updated_at"`
 }
 
 // AgentCreateRequest represents a request to create a new agent
 type AgentCreateRequest struct {
-	EnvironmentID   string                    `json:"environment_id"`
-	AgentType       models.AgentType          `json:"agent_type"`
-	HostFingerprint string                    `json:"host_fingerprint"`
-	Tier            int            `json:"tier"`
-	Capabilities    map[string]any            `json:"capabilities,omitempty"`
+	EnvironmentID   string           `json:"environment_id"`
+	AgentType       models.AgentType `json:"agent_type"`
+	HostFingerprint string           `json:"host_fingerprint"`
+	Tier            int              `json:"tier"`
+	Capabilities    map[string]any   `json:"capabilities,omitempty"`
 }
 
 // AgentFilters filters for listing agents
@@ -133,7 +133,7 @@ func (h *agentsHandler) listAgents(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(response)
+	_ = json.NewEncoder(w).Encode(response)
 }
 
 func (h *agentsHandler) createAgent(w http.ResponseWriter, r *http.Request) {
@@ -168,7 +168,7 @@ func (h *agentsHandler) createAgent(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(agent)
+	_ = json.NewEncoder(w).Encode(agent)
 }
 
 func (h *agentsHandler) getAgent(w http.ResponseWriter, r *http.Request, agentID string) {
@@ -179,7 +179,7 @@ func (h *agentsHandler) getAgent(w http.ResponseWriter, r *http.Request, agentID
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(AgentResponse{
+	_ = json.NewEncoder(w).Encode(AgentResponse{
 		AgentID:         agent.AgentID,
 		EnvironmentID:   agent.EnvironmentID,
 		AgentType:       agent.AgentType,
@@ -198,10 +198,10 @@ func (h *agentsHandler) getAgent(w http.ResponseWriter, r *http.Request, agentID
 func (h *agentsHandler) updateAgent(w http.ResponseWriter, r *http.Request, agentID string) {
 	var req struct {
 		Tier            int                `json:"tier,omitempty"`
-		HealthStatus    models.AgentStatus        `json:"health_status,omitempty"`
-		Capabilities    map[string]any            `json:"capabilities,omitempty"`
-		LastSeen        time.Time                 `json:"last_seen,omitempty"`
-		LastHeartbeatAt time.Time                 `json:"last_heartbeat_at,omitempty"`
+		HealthStatus    models.AgentStatus `json:"health_status,omitempty"`
+		Capabilities    map[string]any     `json:"capabilities,omitempty"`
+		LastSeen        time.Time          `json:"last_seen,omitempty"`
+		LastHeartbeatAt time.Time          `json:"last_heartbeat_at,omitempty"`
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -238,7 +238,7 @@ func (h *agentsHandler) updateAgent(w http.ResponseWriter, r *http.Request, agen
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(agent)
+	_ = json.NewEncoder(w).Encode(agent)
 }
 
 func (h *agentsHandler) deleteAgent(w http.ResponseWriter, r *http.Request, agentID string) {
@@ -249,11 +249,11 @@ func (h *agentsHandler) deleteAgent(w http.ResponseWriter, r *http.Request, agen
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]string{"status": "deleted", "agent_id": agentID})
+	_ = json.NewEncoder(w).Encode(map[string]string{"status": "deleted", "agent_id": agentID})
 }
 
 func (h *agentsHandler) sendError(w http.ResponseWriter, message string, status int) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(map[string]string{"error": message})
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
 }

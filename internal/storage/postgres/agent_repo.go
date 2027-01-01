@@ -96,11 +96,6 @@ func scanAgent(row pgx.Row, agent *models.Agent) error {
 	return nil
 }
 
-// scanAgentRow scans a database row into an Agent struct (for use with pgx.Row)
-func scanAgentRow(row pgx.Row, agent *models.Agent) error {
-	return scanAgent(row, agent)
-}
-
 // scanAgentRows scans multiple rows into a slice of Agent structs
 func scanAgentRows(rows pgx.Rows) ([]*models.Agent, error) {
 	agents := make([]*models.Agent, 0)
@@ -238,7 +233,6 @@ func (r *AgentRepository) ListAgents(ctx context.Context, filters *models.AgentF
 	if filters.Tier > 0 {
 		query += fmt.Sprintf(" AND tier = $%d", argIndex)
 		args = append(args, filters.Tier)
-		argIndex++
 	}
 
 	query += " ORDER BY id LIMIT $1 OFFSET $2"
@@ -302,7 +296,7 @@ func (r *AgentRepository) CreateAgent(ctx context.Context, agent *models.Agent) 
 	if err != nil {
 		return err
 	}
-	
+
 	// pgxpool.Exec returns pgconn.CommandTag which doesn't have LastInsertId()
 	// We need to use pgxpool.Query to get the ID, or generate it ourselves
 	// For now, let's use a simpler approach - just return success
@@ -399,11 +393,11 @@ func (r *AgentRepository) GetAgentTopology(ctx context.Context, agentID string) 
 			return nil, err
 		}
 		neighbors[targetID] = &models.NeighborInfo{
-			AgentID:        targetID,
-			AgentType:      models.AgentType(agentType),
-			HealthStatus:   models.AgentStatus(healthStatus),
-			Relationship:   relType,
-			LastSeen:       lastSeen,
+			AgentID:      targetID,
+			AgentType:    models.AgentType(agentType),
+			HealthStatus: models.AgentStatus(healthStatus),
+			Relationship: relType,
+			LastSeen:     lastSeen,
 		}
 	}
 
@@ -425,10 +419,10 @@ func (r *AgentRepository) GetAgentTopology(ctx context.Context, agentID string) 
 			return nil, err
 		}
 		dependencies[sourceID] = &models.DependencyInfo{
-			AgentID:        sourceID,
-			AgentType:      models.AgentType(agentType),
-			HealthStatus:   models.AgentStatus(healthStatus),
-			IsCritical:     relType == "DEPENDS_ON",
+			AgentID:         sourceID,
+			AgentType:       models.AgentType(agentType),
+			HealthStatus:    models.AgentStatus(healthStatus),
+			IsCritical:      relType == "DEPENDS_ON",
 			TransitiveDepth: 1,
 		}
 	}
@@ -515,8 +509,8 @@ func (r *AgentRepository) CalculateBlastRadius(ctx context.Context, agentID stri
 			return nil, err
 		}
 		affectedAgents[sourceID] = &models.AffectedAgentInfo{
-			AgentID:   sourceID,
-			AgentType: models.AgentType(agentType),
+			AgentID:     sourceID,
+			AgentType:   models.AgentType(agentType),
 			ImpactLevel: "high",
 		}
 	}
@@ -545,10 +539,10 @@ func (r *AgentRepository) CalculateBlastRadius(ctx context.Context, agentID stri
 	}
 
 	return &models.BlastRadiusResult{
-		AgentID:      agent.AgentID,
-		DirectImpact: directImpact,
+		AgentID:          agent.AgentID,
+		DirectImpact:     directImpact,
 		TransitiveImpact: transitiveImpact,
-		TotalImpact:  directImpact + transitiveImpact,
-		AffectedAgents: affectedAgents,
+		TotalImpact:      directImpact + transitiveImpact,
+		AffectedAgents:   affectedAgents,
 	}, nil
 }

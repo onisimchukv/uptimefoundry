@@ -108,7 +108,7 @@ func (m *MetricsCollector) MetricsMiddleware(next http.Handler) http.Handler {
 		// Record total duration in microseconds
 		durKey := fmt.Sprintf("%s|%s", r.Method, normPath)
 		durVal, _ := m.durationTotal.LoadOrStore(durKey, new(uint64))
-		atomic.AddUint64(durVal.(*uint64), uint64(duration.Microseconds()))
+		atomic.AddUint64(durVal.(*uint64), uint64(duration.Microseconds())) //nolint:gosec // G115: duration comes from time.Since and is non-negative
 	})
 }
 
@@ -125,8 +125,8 @@ func (m *MetricsCollector) ServeMetrics(w http.ResponseWriter, r *http.Request) 
 		parts := strings.Split(k.(string), "|")
 		if len(parts) == 3 {
 			count := atomic.LoadUint64(v.(*uint64))
-			sb.WriteString(fmt.Sprintf("uptimefoundry_http_requests_total{method=%q,path=%q,status=%q} %d\n",
-				parts[0], parts[1], parts[2], count))
+			fmt.Fprintf(&sb, "uptimefoundry_http_requests_total{method=%q,path=%q,status=%q} %d\n",
+				parts[0], parts[1], parts[2], count)
 		}
 		return true
 	})
@@ -139,8 +139,8 @@ func (m *MetricsCollector) ServeMetrics(w http.ResponseWriter, r *http.Request) 
 		if len(parts) == 2 {
 			micro := atomic.LoadUint64(v.(*uint64))
 			seconds := float64(micro) / 1e6
-			sb.WriteString(fmt.Sprintf("uptimefoundry_http_request_duration_seconds_total{method=%q,path=%q} %.6f\n",
-				parts[0], parts[1], seconds))
+			fmt.Fprintf(&sb, "uptimefoundry_http_request_duration_seconds_total{method=%q,path=%q} %.6f\n",
+				parts[0], parts[1], seconds)
 		}
 		return true
 	})
@@ -148,29 +148,29 @@ func (m *MetricsCollector) ServeMetrics(w http.ResponseWriter, r *http.Request) 
 	// Active Agents
 	sb.WriteString("# HELP uptimefoundry_active_agents Number of active enrolled agents\n")
 	sb.WriteString("# TYPE uptimefoundry_active_agents gauge\n")
-	sb.WriteString(fmt.Sprintf("uptimefoundry_active_agents %d\n", atomic.LoadInt64(&m.activeAgents)))
+	fmt.Fprintf(&sb, "uptimefoundry_active_agents %d\n", atomic.LoadInt64(&m.activeAgents))
 
 	// Ingested Agent Messages
 	sb.WriteString("# HELP uptimefoundry_agent_messages_total Total messages received from agents\n")
 	sb.WriteString("# TYPE uptimefoundry_agent_messages_total counter\n")
-	sb.WriteString(fmt.Sprintf("uptimefoundry_agent_messages_total %d\n", atomic.LoadUint64(&m.messagesTotal)))
+	fmt.Fprintf(&sb, "uptimefoundry_agent_messages_total %d\n", atomic.LoadUint64(&m.messagesTotal))
 
 	// Process Uptime
 	uptime := time.Since(m.startTime).Seconds()
 	sb.WriteString("# HELP uptimefoundry_uptime_seconds Process uptime in seconds\n")
 	sb.WriteString("# TYPE uptimefoundry_uptime_seconds gauge\n")
-	sb.WriteString(fmt.Sprintf("uptimefoundry_uptime_seconds %.2f\n", uptime))
+	fmt.Fprintf(&sb, "uptimefoundry_uptime_seconds %.2f\n", uptime)
 
 	// Go Runtime Metrics
 	var mem runtime.MemStats
 	runtime.ReadMemStats(&mem)
 	sb.WriteString("# HELP uptimefoundry_go_goroutines Number of active goroutines\n")
 	sb.WriteString("# TYPE uptimefoundry_go_goroutines gauge\n")
-	sb.WriteString(fmt.Sprintf("uptimefoundry_go_goroutines %d\n", runtime.NumGoroutine()))
+	fmt.Fprintf(&sb, "uptimefoundry_go_goroutines %d\n", runtime.NumGoroutine())
 
 	sb.WriteString("# HELP uptimefoundry_go_memstats_alloc_bytes Number of heap bytes allocated\n")
 	sb.WriteString("# TYPE uptimefoundry_go_memstats_alloc_bytes gauge\n")
-	sb.WriteString(fmt.Sprintf("uptimefoundry_go_memstats_alloc_bytes %d\n", mem.Alloc))
+	fmt.Fprintf(&sb, "uptimefoundry_go_memstats_alloc_bytes %d\n", mem.Alloc)
 
 	_, _ = w.Write([]byte(sb.String()))
 }

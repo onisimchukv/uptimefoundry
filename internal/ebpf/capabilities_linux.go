@@ -36,7 +36,7 @@ func detectKernelCapabilities() KernelCapabilities {
 			if b == 0 {
 				break
 			}
-			buf[i] = byte(b)
+			buf[i] = byte(b) //nolint:gosec // G115: kernel release strings are ASCII; NUL bytes terminate the copy
 		}
 		caps.KernelRelease = string(buf[:])
 	}

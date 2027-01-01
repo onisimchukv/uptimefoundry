@@ -62,7 +62,8 @@ func New(cfg Config, logger *slog.Logger) *Adapter {
 		baseURL string
 	)
 
-	if strings.HasPrefix(cfg.Host, "unix://") {
+	switch {
+	case strings.HasPrefix(cfg.Host, "unix://"):
 		socketPath := strings.TrimPrefix(cfg.Host, "unix://")
 		dialer := net.Dialer{Timeout: cfg.Timeout}
 		client = &http.Client{
@@ -74,10 +75,10 @@ func New(cfg Config, logger *slog.Logger) *Adapter {
 			Timeout: cfg.Timeout,
 		}
 		baseURL = "http://docker/" + apiVersion
-	} else if strings.HasPrefix(cfg.Host, "tcp://") {
+	case strings.HasPrefix(cfg.Host, "tcp://"):
 		client = &http.Client{Timeout: cfg.Timeout}
 		baseURL = "http://" + strings.TrimPrefix(cfg.Host, "tcp://") + "/" + apiVersion
-	} else {
+	default:
 		client = &http.Client{Timeout: cfg.Timeout}
 		baseURL = strings.TrimRight(cfg.Host, "/") + "/" + apiVersion
 	}
@@ -189,11 +190,11 @@ type dockerService struct {
 }
 
 type dockerTask struct {
-	ID           string            `json:"ID"`
-	ServiceID    string            `json:"ServiceID"`
-	NodeID       string            `json:"NodeID"`
-	Slot         int               `json:"Slot"`
-	DesiredState string            `json:"DesiredState"`
+	ID           string `json:"ID"`
+	ServiceID    string `json:"ServiceID"`
+	NodeID       string `json:"NodeID"`
+	Slot         int    `json:"Slot"`
+	DesiredState string `json:"DesiredState"`
 	Status       struct {
 		State           string `json:"State"` // "running", "complete", "failed"
 		ContainerStatus struct {
@@ -203,13 +204,13 @@ type dockerTask struct {
 }
 
 type dockerNetwork struct {
-	ID         string            `json:"Id"`
-	Name       string            `json:"Name"`
-	Driver     string            `json:"Driver"`
-	Scope      string            `json:"Scope"` // "swarm", "local", "global"
-	Internal   bool              `json:"Internal"`
-	Labels     map[string]string `json:"Labels"`
-	IPAM       struct {
+	ID       string            `json:"Id"`
+	Name     string            `json:"Name"`
+	Driver   string            `json:"Driver"`
+	Scope    string            `json:"Scope"` // "swarm", "local", "global"
+	Internal bool              `json:"Internal"`
+	Labels   map[string]string `json:"Labels"`
+	IPAM     struct {
 		Config []struct {
 			Subnet  string `json:"Subnet"`
 			Gateway string `json:"Gateway"`
@@ -307,11 +308,11 @@ func (a *Adapter) Discover(ctx context.Context, envID string) (*adapters.Discove
 	result.Resources = append(result.Resources, dockerHostRes)
 
 	// Maps for relationship resolution
-	swarmNodeMap := make(map[string]string)     // NodeID -> ResourceID
-	swarmServiceMap := make(map[string]string)  // ServiceID -> ResourceID
-	swarmTaskMap := make(map[string]string)     // TaskID -> ResourceID
-	containerMap := make(map[string]string)     // ContainerID -> ResourceID
-	networkMap := make(map[string]string)       // NetworkID -> ResourceID
+	swarmNodeMap := make(map[string]string)    // NodeID -> ResourceID
+	swarmServiceMap := make(map[string]string) // ServiceID -> ResourceID
+	swarmTaskMap := make(map[string]string)    // TaskID -> ResourceID
+	containerMap := make(map[string]string)    // ContainerID -> ResourceID
+	networkMap := make(map[string]string)      // NetworkID -> ResourceID
 
 	// 2. Swarm Discovery (if cluster active)
 	isSwarmActive := info.Swarm.LocalNodeState == "active"
@@ -517,11 +518,11 @@ func (a *Adapter) Discover(ctx context.Context, envID string) (*adapters.Discove
 					Source:        "docker_swarm_api",
 					HierarchyPath: fmt.Sprintf("%s.tasks.%s", clusterName, tsk.ID),
 					Attributes: map[string]any{
-						"service_id":   tsk.ServiceID,
-						"node_id":      tsk.NodeID,
-						"slot":         tsk.Slot,
+						"service_id":    tsk.ServiceID,
+						"node_id":       tsk.NodeID,
+						"slot":          tsk.Slot,
 						"desired_state": tsk.DesiredState,
-						"container_id": tsk.Status.ContainerStatus.ContainerID,
+						"container_id":  tsk.Status.ContainerStatus.ContainerID,
 					},
 					FirstSeenAt: now,
 					LastSeenAt:  now,
@@ -795,7 +796,7 @@ func (a *Adapter) get(ctx context.Context, path string, target any) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)

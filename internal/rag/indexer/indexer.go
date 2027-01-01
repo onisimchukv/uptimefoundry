@@ -36,7 +36,7 @@ func NewIndexer(embedder embeddings.Provider, repo ports.KnowledgeRepository, lo
 
 // IndexFile parses a single markdown document, generates embeddings, and indexes chunks.
 func (idx *Indexer) IndexFile(ctx context.Context, filePath string, sourceType models.KnowledgeSourceType) (int, error) {
-	data, err := os.ReadFile(filePath)
+	data, err := os.ReadFile(filePath) //nolint:gosec // G304: corpus file paths are operator-configured
 	if err != nil {
 		return 0, fmt.Errorf("read file %q: %w", filePath, err)
 	}

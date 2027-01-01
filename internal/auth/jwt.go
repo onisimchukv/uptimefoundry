@@ -125,7 +125,7 @@ func LoadOrCreateRSAKey(path string) (*rsa.PrivateKey, error) {
 	if path == "" {
 		return nil, errors.New("jwt key path must not be empty")
 	}
-	if data, err := os.ReadFile(path); err == nil {
+	if data, err := os.ReadFile(path); err == nil { //nolint:gosec // G304: JWT key path is operator-configured
 		block, _ := pem.Decode(data)
 		if block == nil {
 			return nil, fmt.Errorf("invalid pem in jwt key file %s", path)

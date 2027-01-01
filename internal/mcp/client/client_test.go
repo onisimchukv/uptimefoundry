@@ -22,7 +22,7 @@ func TestClient_CallAndClose(t *testing.T) {
 	clientOutRead, serverOutWrite := io.Pipe()
 
 	client := NewIOClient(clientInWrite, clientOutRead)
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 
 	// Mock server reading from serverInRead and responding to serverOutWrite
 	go func() {

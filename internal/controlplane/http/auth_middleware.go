@@ -94,7 +94,7 @@ func (m *JWTAuthMiddleware) Middleware(next http.Handler) http.Handler {
 		}
 
 		// Verify user exists and is enabled when userRepo is available
-		var ctx context.Context = r.Context()
+		ctx := r.Context()
 		if m.userRepo != nil {
 			user, err := m.userRepo.GetUserByID(r.Context(), claims.UserID)
 			if err != nil {

@@ -116,7 +116,7 @@ func TestExtractTokenFromRequest(t *testing.T) {
 	token, err := ExtractTokenFromRequest("Bearer eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9")
 	if err != nil {
 		t.Errorf("Failed to extract valid token: %v", err)
-	} else if token != "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9" {
+	} else if token != "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9" { //nolint:gosec // G101: fixed JWT header fixture, not a credential
 		t.Errorf("Expected token, got '%s'", token)
 	}
 

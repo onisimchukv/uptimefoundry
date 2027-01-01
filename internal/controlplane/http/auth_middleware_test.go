@@ -221,14 +221,14 @@ func TestUsersAndAgentsHandlers(t *testing.T) {
 	uRepo := &mockUserRepo{users: make(map[string]*models.User)}
 	uHandler := NewUsersHandler(uRepo)
 
-	body, _ := json.Marshal(CreateUserRequest{Email: "alice@example.com", Password: "secret", Role: "operator"})
+	body, _ := json.Marshal(CreateUserRequest{Email: "alice@example.com", Password: "secret", Role: "operator"}) //nolint:gosec // G117: test fixture exercising the auth DTO
 	rec := httptest.NewRecorder()
 	uHandler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/users", bytes.NewReader(body)))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("expected 201 creating user, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	loginBody, _ := json.Marshal(AuthenticateRequest{Email: "alice@example.com", Password: "secret"})
+	loginBody, _ := json.Marshal(AuthenticateRequest{Email: "alice@example.com", Password: "secret"}) //nolint:gosec // G117: test fixture exercising the auth DTO
 	rec = httptest.NewRecorder()
 	uHandler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/users/auth", bytes.NewReader(loginBody)))
 	if rec.Code != http.StatusOK {

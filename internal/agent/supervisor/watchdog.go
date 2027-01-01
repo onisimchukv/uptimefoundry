@@ -50,13 +50,13 @@ func (s ShedLevel) String() string {
 
 // WatchdogConfig configures the resource monitoring and degradation watchdog.
 type WatchdogConfig struct {
-	SampleInterval             time.Duration
-	RecoveryWindow             time.Duration
-	CPUPercentCeiling          float64
-	MemoryRSSBytesCeiling      uint64
-	RingBufferDropRateCeiling  float64
-	DropRateSustainedWindow    time.Duration
-	OnShedChange               func(oldLevel, newLevel ShedLevel)
+	SampleInterval            time.Duration
+	RecoveryWindow            time.Duration
+	CPUPercentCeiling         float64
+	MemoryRSSBytesCeiling     uint64
+	RingBufferDropRateCeiling float64
+	DropRateSustainedWindow   time.Duration
+	OnShedChange              func(oldLevel, newLevel ShedLevel)
 }
 
 // DefaultWatchdogConfig returns standard budgets per Section 11.1 and 11.2.
@@ -64,9 +64,9 @@ func DefaultWatchdogConfig() WatchdogConfig {
 	return WatchdogConfig{
 		SampleInterval:            5 * time.Second,
 		RecoveryWindow:            10 * time.Minute,
-		CPUPercentCeiling:         10.0,                    // 10% ceiling (flows + OBI)
-		MemoryRSSBytesCeiling:     384 * 1024 * 1024,      // 384 MiB RSS ceiling
-		RingBufferDropRateCeiling: 0.01,                   // 1% drop rate
+		CPUPercentCeiling:         10.0,              // 10% ceiling (flows + OBI)
+		MemoryRSSBytesCeiling:     384 * 1024 * 1024, // 384 MiB RSS ceiling
+		RingBufferDropRateCeiling: 0.01,              // 1% drop rate
 		DropRateSustainedWindow:   60 * time.Second,
 	}
 }
@@ -87,11 +87,10 @@ type ResourceSampler interface {
 
 // RuntimeSampler provides memory sampling via Go runtime.
 type RuntimeSampler struct {
-	mu           sync.Mutex
-	lastSample   time.Time
-	lastCPUTime  time.Duration
-	mockDrops    uint64
-	mockEvents   uint64
+	mu         sync.Mutex
+	lastSample time.Time
+	mockDrops  uint64
+	mockEvents uint64
 }
 
 // NewRuntimeSampler creates a default sampler.
@@ -131,17 +130,17 @@ func (s *RuntimeSampler) SetMockRingBuffer(drops, events uint64) {
 
 // Watchdog monitors resource consumption and coordinates graceful shedding and slow recovery.
 type Watchdog struct {
-	cfg            WatchdogConfig
-	sampler        ResourceSampler
-	currentLevel   ShedLevel
-	lastExceeded   time.Time
-	sustainedDrop  time.Time
+	cfg             WatchdogConfig
+	sampler         ResourceSampler
+	currentLevel    ShedLevel
+	lastExceeded    time.Time
+	sustainedDrop   time.Time
 	lastLevelChange time.Time
-	lastDrops      uint64
-	lastEvents     uint64
-	logger         *slog.Logger
-	mu             sync.RWMutex
-	cancel         context.CancelFunc
+	lastDrops       uint64
+	lastEvents      uint64
+	logger          *slog.Logger
+	mu              sync.RWMutex
+	cancel          context.CancelFunc
 }
 
 // NewWatchdog constructs a new supervisor watchdog.
@@ -285,24 +284,22 @@ func (w *Watchdog) Evaluate(stats ResourceStats) ShedLevel {
 				go w.cfg.OnShedChange(oldLevel, w.currentLevel)
 			}
 		}
-	} else {
+	} else if w.currentLevel > ShedLevelNormal {
 		// Recovery logic: Section 11.2 "deliberately slow: returns to a higher state only after
 		// 10 minutes below threshold, and at most one step at a time."
-		if w.currentLevel > ShedLevelNormal {
-			timeBelowThreshold := now.Sub(w.lastExceeded)
-			timeSinceLastChange := now.Sub(w.lastLevelChange)
+		timeBelowThreshold := now.Sub(w.lastExceeded)
+		timeSinceLastChange := now.Sub(w.lastLevelChange)
 
-			if timeBelowThreshold >= w.cfg.RecoveryWindow && timeSinceLastChange >= w.cfg.RecoveryWindow {
-				w.currentLevel--
-				w.lastLevelChange = now
-				w.logger.Info("resources stable below threshold; stepping down shed level",
-					slog.Int("from_level", int(oldLevel)),
-					slog.Int("to_level", int(w.currentLevel)),
-					slog.String("level_name", w.currentLevel.String()),
-				)
-				if w.cfg.OnShedChange != nil {
-					go w.cfg.OnShedChange(oldLevel, w.currentLevel)
-				}
+		if timeBelowThreshold >= w.cfg.RecoveryWindow && timeSinceLastChange >= w.cfg.RecoveryWindow {
+			w.currentLevel--
+			w.lastLevelChange = now
+			w.logger.Info("resources stable below threshold; stepping down shed level",
+				slog.Int("from_level", int(oldLevel)),
+				slog.Int("to_level", int(w.currentLevel)),
+				slog.String("level_name", w.currentLevel.String()),
+			)
+			if w.cfg.OnShedChange != nil {
+				go w.cfg.OnShedChange(oldLevel, w.currentLevel)
 			}
 		}
 	}

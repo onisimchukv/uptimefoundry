@@ -134,7 +134,7 @@ func (h *usersHandler) createUser(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(response)
+	_ = json.NewEncoder(w).Encode(response) //nolint:gosec // G117: auth tokens are intentionally returned to the authenticated caller
 }
 
 func (h *usersHandler) getUsers(w http.ResponseWriter, r *http.Request) {
@@ -156,7 +156,7 @@ func (h *usersHandler) getUsers(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(response)
+	_ = json.NewEncoder(w).Encode(response) //nolint:gosec // G117: auth tokens are intentionally returned to the authenticated caller
 }
 
 func (h *usersHandler) authenticate(w http.ResponseWriter, r *http.Request) {
@@ -199,7 +199,7 @@ func (h *usersHandler) authenticate(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		_ = json.NewEncoder(w).Encode(response)
+		_ = json.NewEncoder(w).Encode(response) //nolint:gosec // G117: refresh tokens are intentionally returned to the authenticated caller
 		return
 	}
 
@@ -231,7 +231,7 @@ func (h *usersHandler) authenticate(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(response)
+	_ = json.NewEncoder(w).Encode(response) //nolint:gosec // G117: refresh tokens are intentionally returned to the authenticated caller
 }
 
 func (h *usersHandler) handleRefresh(w http.ResponseWriter, r *http.Request) {
@@ -267,7 +267,7 @@ func (h *usersHandler) handleRefresh(w http.ResponseWriter, r *http.Request) {
 func (h *usersHandler) sendError(w http.ResponseWriter, message string, status int) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(ErrorResponse{Error: message})
+	_ = json.NewEncoder(w).Encode(ErrorResponse{Error: message})
 }
 
 // generateAuthToken generates a cryptographically random 256-bit hex token.

@@ -46,7 +46,7 @@ func TestMetricsMiddlewareAllowsWebSocketUpgrade(t *testing.T) {
 		}
 		t.Fatalf("websocket upgrade through MetricsMiddleware failed: %v", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	// Verify the upgraded connection is usable: server must answer a ping.
 	if err := conn.WriteJSON(map[string]any{"type": "ping"}); err != nil {

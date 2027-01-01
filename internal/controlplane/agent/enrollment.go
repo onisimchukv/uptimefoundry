@@ -57,8 +57,8 @@ func LoadOrCreateCA(certPath, keyPath string) (*CA, error) {
 		return NewCA()
 	}
 
-	certPEM, certErr := os.ReadFile(certPath)
-	keyPEM, keyErr := os.ReadFile(keyPath)
+	certPEM, certErr := os.ReadFile(certPath) //nolint:gosec // G304: CA paths are operator-configured control-plane files
+	keyPEM, keyErr := os.ReadFile(keyPath)    //nolint:gosec // G304: CA paths are operator-configured control-plane files
 	if certErr == nil && keyErr == nil {
 		certBlock, _ := pem.Decode(certPEM)
 		if certBlock == nil || certBlock.Type != "CERTIFICATE" {
@@ -110,7 +110,7 @@ func LoadOrCreateCA(certPath, keyPath string) (*CA, error) {
 		return nil, fmt.Errorf("marshal CA key: %w", err)
 	}
 	keyOut := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
-	if err := os.WriteFile(certPath, ca.certPEM, 0644); err != nil {
+	if err := os.WriteFile(certPath, ca.certPEM, 0600); err != nil {
 		return nil, fmt.Errorf("write CA cert: %w", err)
 	}
 	if err := os.WriteFile(keyPath, keyOut, 0600); err != nil {

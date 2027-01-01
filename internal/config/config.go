@@ -282,7 +282,7 @@ func Load(path string) (*Config, error) {
 	cfg := DefaultConfig()
 
 	if path != "" {
-		data, err := os.ReadFile(path)
+		data, err := os.ReadFile(path) //nolint:gosec // G304: config file path is operator-provided
 		if err != nil && !os.IsNotExist(err) {
 			return nil, fmt.Errorf("read config file: %w", err)
 		}

@@ -422,7 +422,9 @@ func TestActuator_FullPipeline_DryRun(t *testing.T) {
 	}
 
 	var rec AuditRecord
-	json.Unmarshal([]byte(strings.TrimSpace(auditBuf.String())), &rec)
+	if err := json.Unmarshal([]byte(strings.TrimSpace(auditBuf.String())), &rec); err != nil {
+		t.Fatalf("decode audit record: %v", err)
+	}
 	if rec.Outcome != "dry_run" {
 		t.Fatalf("expected audit outcome 'dry_run', got '%s'", rec.Outcome)
 	}
@@ -465,7 +467,9 @@ func TestActuator_FullPipeline_PolicyDenial(t *testing.T) {
 	}
 
 	var rec AuditRecord
-	json.Unmarshal([]byte(strings.TrimSpace(auditBuf.String())), &rec)
+	if err := json.Unmarshal([]byte(strings.TrimSpace(auditBuf.String())), &rec); err != nil {
+		t.Fatalf("decode audit record: %v", err)
+	}
 	if rec.Outcome != "denied_by_policy" {
 		t.Fatalf("expected audit outcome 'denied_by_policy', got '%s'", rec.Outcome)
 	}
@@ -506,7 +510,9 @@ func TestActuator_FullPipeline_BadSignature(t *testing.T) {
 	}
 
 	var rec AuditRecord
-	json.Unmarshal([]byte(strings.TrimSpace(auditBuf.String())), &rec)
+	if err := json.Unmarshal([]byte(strings.TrimSpace(auditBuf.String())), &rec); err != nil {
+		t.Fatalf("decode audit record: %v", err)
+	}
 	if rec.Outcome != "rejected_signature" {
 		t.Fatalf("expected audit outcome 'rejected_signature', got '%s'", rec.Outcome)
 	}
@@ -621,7 +627,7 @@ func TestFileAuditLogger_ResumesChain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open logger 2: %v", err)
 	}
-	defer l2.Close()
+	defer func() { _ = l2.Close() }()
 	rec2, err := l2.Log(SignedActionTask{TaskID: "t2", ActionType: "restart_service", Target: "nginx"}, "dry_run", "")
 	if err != nil {
 		t.Fatalf("log 2: %v", err)

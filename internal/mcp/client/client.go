@@ -39,7 +39,7 @@ func NewIOClient(stdin io.WriteCloser, stdout io.ReadCloser) *Client {
 
 // StartSubprocess launches an external MCP server process and initializes stdio pipes.
 func StartSubprocess(ctx context.Context, command string, args []string, env map[string]string) (*Client, error) {
-	cmd := exec.CommandContext(ctx, command, args...)
+	cmd := exec.CommandContext(ctx, command, args...) //nolint:gosec // G204: launching operator-configured MCP subprocesses is the client's purpose
 	if len(env) > 0 {
 		for k, v := range env {
 			cmd.Env = append(cmd.Environ(), fmt.Sprintf("%s=%s", k, v))
@@ -73,7 +73,7 @@ func StartSubprocess(ctx context.Context, command string, args []string, env map
 	})
 	_, err = c.Call(ctx, "initialize", initParams)
 	if err != nil {
-		c.Close()
+		_ = c.Close()
 		return nil, fmt.Errorf("initialize handshake failed: %w", err)
 	}
 

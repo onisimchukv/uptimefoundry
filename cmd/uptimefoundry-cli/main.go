@@ -196,7 +196,7 @@ func handleStatus(serverURL string) {
 		fmt.Printf("Error: failed to connect to %s: %v\n", serverURL, err)
 		os.Exit(1)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, _ := io.ReadAll(resp.Body)
 	var formatted bytes.Buffer
@@ -211,10 +211,9 @@ func handleDiscoveryRun(serverURL, envID string) {
 		fmt.Printf("Error: discovery run request failed: %v\n", err)
 		os.Exit(1)
 	}
-	defer resp.Body.Close()
-
 	var run models.DiscoveryRun
 	if err := json.NewDecoder(resp.Body).Decode(&run); err != nil {
+		_ = resp.Body.Close()
 		fmt.Printf("Error: failed to decode response: %v\n", err)
 		os.Exit(1)
 	}
@@ -236,20 +235,20 @@ func handleDiscoveryList(serverURL string) {
 		fmt.Printf("Error: failed to list runs: %v\n", err)
 		os.Exit(1)
 	}
-	defer resp.Body.Close()
 
 	var runs []*models.DiscoveryRun
 	_ = json.NewDecoder(resp.Body).Decode(&runs)
+	_ = resp.Body.Close()
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
-	fmt.Fprintln(w, "RUN ID\tSTATUS\tRESOURCES\tRELATIONSHIPS\tSTARTED AT")
+	_, _ = fmt.Fprintln(w, "RUN ID\tSTATUS\tRESOURCES\tRELATIONSHIPS\tSTARTED AT")
 	for _, r := range runs {
-		fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%s\n",
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%s\n",
 			r.ID[:8], r.Status, r.ResourcesDiscovered, r.RelationshipsDiscovered,
 			r.StartedAt.Format("2006-01-02 15:04:05"),
 		)
 	}
-	w.Flush()
+	_ = w.Flush()
 }
 
 func handleResourcesList(serverURL, kind string) {
@@ -259,10 +258,10 @@ func handleResourcesList(serverURL, kind string) {
 		fmt.Printf("Error: failed to list resources: %v\n", err)
 		os.Exit(1)
 	}
-	defer resp.Body.Close()
 
 	var resources []*models.Resource
 	_ = json.NewDecoder(resp.Body).Decode(&resources)
+	_ = resp.Body.Close()
 
 	if len(resources) == 0 {
 		fmt.Println("No resources discovered yet. Run `uptimefoundry-cli discovery run` to scan.")
@@ -270,13 +269,13 @@ func handleResourcesList(serverURL, kind string) {
 	}
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
-	fmt.Fprintln(w, "ID\tKIND\tNAME\tSTATUS\tPROVIDER\tHIERARCHY PATH")
+	_, _ = fmt.Fprintln(w, "ID\tKIND\tNAME\tSTATUS\tPROVIDER\tHIERARCHY PATH")
 	for _, r := range resources {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
 			r.ID[:8], r.Kind, r.Name, r.Status, r.Provider, r.HierarchyPath,
 		)
 	}
-	w.Flush()
+	_ = w.Flush()
 }
 
 func handleTopologyGet(serverURL, resourceID, hops string) {
@@ -286,7 +285,6 @@ func handleTopologyGet(serverURL, resourceID, hops string) {
 		fmt.Printf("Error: failed to fetch topology: %v\n", err)
 		os.Exit(1)
 	}
-	defer resp.Body.Close()
 
 	var result struct {
 		RootID        string                 `json:"root_id"`
@@ -295,18 +293,19 @@ func handleTopologyGet(serverURL, resourceID, hops string) {
 		Relationships []*models.Relationship `json:"relationships"`
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&result)
+	_ = resp.Body.Close()
 
 	fmt.Printf("\nTopology Subgraph for [%s] (%d hops):\n", resourceID, result.Hops)
 	fmt.Printf("Total vertices: %d, Total edges: %d\n\n", len(result.Resources), len(result.Relationships))
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "TYPE\tSOURCE\t\tRELATION\tTARGET")
+	_, _ = fmt.Fprintln(w, "TYPE\tSOURCE\t\tRELATION\tTARGET")
 	for _, rel := range result.Relationships {
-		fmt.Fprintf(w, "EDGE\t%s\t--[%s]-->\t%s\n",
+		_, _ = fmt.Fprintf(w, "EDGE\t%s\t--[%s]-->\t%s\n",
 			rel.SourceResourceID[:8], rel.RelationshipType, rel.TargetResourceID[:8],
 		)
 	}
-	w.Flush()
+	_ = w.Flush()
 }
 
 func handleBlastRadius(serverURL, resourceID, hops string) {
@@ -316,7 +315,7 @@ func handleBlastRadius(serverURL, resourceID, hops string) {
 		fmt.Printf("Error: failed to compute blast radius: %v\n", err)
 		os.Exit(1)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	var report traverser.BlastRadiusReport
 	_ = json.NewDecoder(resp.Body).Decode(&report)
@@ -349,20 +348,21 @@ func handleMetricsQuery(serverURL, promql string) {
 		fmt.Printf("Error: metric query failed: %v\n", err)
 		os.Exit(1)
 	}
-	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
 		fmt.Printf("Error (%d): %s\n", resp.StatusCode, string(body))
 		os.Exit(1)
 	}
 
 	var result telemetry.MetricResult
 	_ = json.NewDecoder(resp.Body).Decode(&result)
+	_ = resp.Body.Close()
 
 	fmt.Printf("\nMetrics Result (Query Time: %v, Series: %d):\n", result.QueryTime, len(result.Series))
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
-	fmt.Fprintln(w, "SERIES LABELS\tVALUE\tTIMESTAMP")
+	_, _ = fmt.Fprintln(w, "SERIES LABELS\tVALUE\tTIMESTAMP")
 	for _, s := range result.Series {
 		val := "N/A"
 		ts := "N/A"
@@ -374,9 +374,9 @@ func handleMetricsQuery(serverURL, promql string) {
 		for k, v := range s.Metric {
 			labelPairs = append(labelPairs, fmt.Sprintf("%s=%q", k, v))
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\n", strings.Join(labelPairs, ","), val, ts)
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\n", strings.Join(labelPairs, ","), val, ts)
 	}
-	w.Flush()
+	_ = w.Flush()
 }
 
 func handleLogsQuery(serverURL, logql string) {
@@ -390,16 +390,17 @@ func handleLogsQuery(serverURL, logql string) {
 		fmt.Printf("Error: log query failed: %v\n", err)
 		os.Exit(1)
 	}
-	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
 		fmt.Printf("Error (%d): %s\n", resp.StatusCode, string(body))
 		os.Exit(1)
 	}
 
 	var result telemetry.LogResult
 	_ = json.NewDecoder(resp.Body).Decode(&result)
+	_ = resp.Body.Close()
 
 	fmt.Printf("\nLogs Result (Query Time: %v, Entries: %d):\n", result.QueryTime, result.Total)
 	for _, entry := range result.Entries {
@@ -413,19 +414,19 @@ func handleIncidentsList(serverURL string) {
 		fmt.Printf("Error: failed to fetch incidents: %v\n", err)
 		os.Exit(1)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	var incidents []*models.Incident
 	_ = json.NewDecoder(resp.Body).Decode(&incidents)
 
 	fmt.Printf("\nIncidents (%d total):\n", len(incidents))
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
-	fmt.Fprintln(w, "ID\tSEVERITY\tSTATUS\tPRIMARY RESOURCE\tTITLE\tDETECTED AT")
+	_, _ = fmt.Fprintln(w, "ID\tSEVERITY\tSTATUS\tPRIMARY RESOURCE\tTITLE\tDETECTED AT")
 	for _, inc := range incidents {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
 			inc.ID, inc.Severity, inc.Status, inc.PrimaryResourceID, inc.Title, inc.DetectedAt.Format("15:04:05"))
 	}
-	w.Flush()
+	_ = w.Flush()
 }
 
 func handleIncidentCreate(serverURL, title, sev, primaryRes string) {
@@ -444,7 +445,7 @@ func handleIncidentCreate(serverURL, title, sev, primaryRes string) {
 		fmt.Printf("Error: failed to create incident: %v\n", err)
 		os.Exit(1)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	var created models.Incident
 	_ = json.NewDecoder(resp.Body).Decode(&created)
@@ -460,16 +461,17 @@ func handleInvestigate(serverURL, incidentID string) {
 		fmt.Printf("Error: investigation failed: %v\n", err)
 		os.Exit(1)
 	}
-	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
 		fmt.Printf("Error (%d): %s\n", resp.StatusCode, string(body))
 		os.Exit(1)
 	}
 
 	var inv models.Investigation
 	_ = json.NewDecoder(resp.Body).Decode(&inv)
+	_ = resp.Body.Close()
 
 	fmt.Printf("\n=== INVESTIGATION REPORT (ID: %s) ===\n", inv.ID)
 	fmt.Printf("Status: %s\nConfidence: %.1f%%\n", inv.Status, inv.Confidence*100)
@@ -497,7 +499,7 @@ func handleKnowledgeSearch(serverURL, query string) {
 		fmt.Printf("Error: search failed: %v\n", err)
 		os.Exit(1)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	var results []*models.KnowledgeSearchResult
 	_ = json.NewDecoder(resp.Body).Decode(&results)
@@ -520,13 +522,14 @@ func handleRemediationApprove(serverURL, remediationID, approver string) {
 		fmt.Printf("Error: approve failed: %v\n", err)
 		os.Exit(1)
 	}
-	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
 		fmt.Printf("Error (%d): %s\n", resp.StatusCode, string(body))
 		os.Exit(1)
 	}
+	_ = resp.Body.Close()
 
 	fmt.Printf("Remediation proposal %s successfully APPROVED by %s.\n", remediationID, approver)
 }

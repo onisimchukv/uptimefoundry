@@ -86,7 +86,7 @@ func TestKillSwitch(t *testing.T) {
 	local.KillSwitch.File = killFile
 
 	// Create kill-switch file
-	if err := os.WriteFile(killFile, []byte("shutdown"), 0644); err != nil {
+	if err := os.WriteFile(killFile, []byte("shutdown"), 0600); err != nil {
 		t.Fatalf("failed to create kill file: %v", err)
 	}
 

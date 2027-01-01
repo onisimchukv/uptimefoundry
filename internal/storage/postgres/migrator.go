@@ -97,7 +97,7 @@ func (db *DB) EnsureGraphExists(ctx context.Context, graphName string) error {
 		return fmt.Errorf("age graph name must not be empty")
 	}
 	for _, r := range graphName {
-		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_') {
+		if !isGraphNameRune(r) {
 			return fmt.Errorf("invalid age graph name %q: must contain only alphanumeric characters and underscores", graphName)
 		}
 	}
@@ -119,6 +119,11 @@ func (db *DB) EnsureGraphExists(ctx context.Context, graphName string) error {
 	}
 
 	return nil
+}
+
+// isGraphNameRune reports whether r is permitted in an Apache AGE graph name.
+func isGraphNameRune(r rune) bool {
+	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_'
 }
 
 // ExecuteTx is a helper to run operations within a database transaction.

@@ -16,11 +16,11 @@ import (
 
 // EvidenceBundle contains deterministic operational evidence collected for an incident.
 type EvidenceBundle struct {
-	Incident       *models.Incident        `json:"incident"`
-	Evidence       []models.EvidenceRecord `json:"evidence"`
-	GroundedRAG    *graphrag.GroundedContext `json:"grounded_rag"`
-	TopologyNodes  []*models.Resource      `json:"topology_nodes"`
-	TopologyRels   []*models.Relationship  `json:"topology_relationships"`
+	Incident      *models.Incident          `json:"incident"`
+	Evidence      []models.EvidenceRecord   `json:"evidence"`
+	GroundedRAG   *graphrag.GroundedContext `json:"grounded_rag"`
+	TopologyNodes []*models.Resource        `json:"topology_nodes"`
+	TopologyRels  []*models.Relationship    `json:"topology_relationships"`
 }
 
 // Correlator coordinates multimodal evidence gathering across topology, metrics, logs, and GraphRAG.
@@ -91,7 +91,7 @@ func (c *Correlator) CollectEvidence(ctx context.Context, inc *models.Incident) 
 
 	// 2. Telemetry Metrics Sweep
 	if c.metrics != nil {
-		metricQuery := fmt.Sprintf(`sum(rate(http_requests_total{status=~"5.."}[5m])) or rate(node_network_transmit_errs_total[5m])`)
+		metricQuery := `sum(rate(http_requests_total{status=~"5.."}[5m])) or rate(node_network_transmit_errs_total[5m])`
 		if primaryResName != "" {
 			metricQuery = fmt.Sprintf(`sum(rate(http_requests_total{app="%s",status=~"5.."}[5m]))`, primaryResName)
 		}

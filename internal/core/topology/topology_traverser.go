@@ -133,7 +133,7 @@ func (t *TopologyTraverser) FindPath(ctx context.Context, startID, endID string)
 			return nil, err
 		}
 
-		for targetID, _ := range neighbors {
+		for targetID := range neighbors {
 			if !visited[targetID] {
 				visited[targetID] = true
 				parent[targetID] = current
@@ -166,7 +166,7 @@ func (t *TopologyTraverser) GetReachableAgents(ctx context.Context, startID stri
 			return nil, err
 		}
 
-		for targetID, _ := range neighbors {
+		for targetID := range neighbors {
 			if !visited[targetID] {
 				visited[targetID] = true
 				queue = append(queue, targetID)
@@ -196,10 +196,10 @@ func (t *TopologyTraverser) CalculateBlastRadius(ctx context.Context, agentID st
 
 	// Calculate blast radius
 	result := &models.BlastRadiusResult{
-		AgentID:         agentID,
-		DirectImpact:    0,
+		AgentID:          agentID,
+		DirectImpact:     0,
 		TransitiveImpact: 0,
-		AffectedAgents:  make(map[string]*models.AffectedAgentInfo),
+		AffectedAgents:   make(map[string]*models.AffectedAgentInfo),
 	}
 
 	// Get all agents that depend on this agent
@@ -208,7 +208,7 @@ func (t *TopologyTraverser) CalculateBlastRadius(ctx context.Context, agentID st
 		return nil, err
 	}
 
-	for targetID, _ := range dependents {
+	for targetID := range dependents {
 		sourceID := targetID
 		result.DirectImpact++
 		result.TotalImpact++
@@ -246,7 +246,7 @@ func (t *TopologyTraverser) GetUpstreamAgents(ctx context.Context, agentID strin
 			return nil, err
 		}
 
-		for targetID, _ := range dependents {
+		for targetID := range dependents {
 			sourceID := targetID
 			if !visited[sourceID] {
 				visited[sourceID] = true
@@ -257,9 +257,9 @@ func (t *TopologyTraverser) GetUpstreamAgents(ctx context.Context, agentID strin
 
 	// Remove the starting agent from the list
 	agents := make([]string, 0, len(visited)-1)
-	for agentID := range visited {
-		if agentID != agentID {
-			agents = append(agents, agentID)
+	for id := range visited {
+		if id != agentID {
+			agents = append(agents, id)
 		}
 	}
 
@@ -282,7 +282,7 @@ func (t *TopologyTraverser) GetDownstreamAgents(ctx context.Context, agentID str
 			return nil, err
 		}
 
-		for targetID, _ := range deps {
+		for targetID := range deps {
 			if !visited[targetID] {
 				visited[targetID] = true
 				queue = append(queue, targetID)
@@ -304,9 +304,9 @@ func (t *TopologyTraverser) FindCriticalPath(ctx context.Context, agentID string
 	// BFS to find the longest path
 	visited := make(map[string]bool)
 	queue := []struct {
-		node   string
-		path   []string
-		depth  int
+		node  string
+		path  []string
+		depth int
 	}{
 		{agentID, []string{agentID}, 0},
 	}
@@ -331,13 +331,17 @@ func (t *TopologyTraverser) FindCriticalPath(ctx context.Context, agentID string
 			return nil, err
 		}
 
-		for targetID, _ := range deps {
+		for targetID := range deps {
 			if !visited[targetID] {
 				visited[targetID] = true
 				newPath := make([]string, len(item.path)+1)
 				copy(newPath, item.path)
 				newPath[len(item.path)] = targetID
-				queue = append(queue, struct{ node string; path []string; depth int }{node: targetID, path: newPath, depth: item.depth + 1})
+				queue = append(queue, struct {
+					node  string
+					path  []string
+					depth int
+				}{node: targetID, path: newPath, depth: item.depth + 1})
 			}
 		}
 	}

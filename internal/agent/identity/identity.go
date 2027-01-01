@@ -39,7 +39,7 @@ func GenerateOrLoadKey(keyPath string) (*ecdsa.PrivateKey, error) {
 		keyPath = "identity/key.pem"
 	}
 
-	if data, err := os.ReadFile(keyPath); err == nil {
+	if data, err := os.ReadFile(keyPath); err == nil { //nolint:gosec // G304: key path is operator-configured within the agent state directory
 		block, _ := pem.Decode(data)
 		if block == nil || block.Type != "EC PRIVATE KEY" {
 			return nil, errors.New("invalid pem private key format")
@@ -125,7 +125,7 @@ func ComputeHostFingerprint() string {
 
 // LoadCertificate reads and validates an existing agent certificate from disk.
 func LoadCertificate(certPath string) (*x509.Certificate, []byte, error) {
-	data, err := os.ReadFile(certPath)
+	data, err := os.ReadFile(certPath) //nolint:gosec // G304: cert path is operator-configured within the agent state directory
 	if err != nil {
 		return nil, nil, err
 	}

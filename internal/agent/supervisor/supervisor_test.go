@@ -3,12 +3,12 @@
 package supervisor
 
 import (
-	"github.com/onisimchukv/uptimefoundry/internal/agent/actuator"
-	"net"
 	"context"
 	"encoding/json"
+	"github.com/onisimchukv/uptimefoundry/internal/agent/actuator"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -396,7 +396,7 @@ func TestSupervisor_TaskForwardingAndExecution(t *testing.T) {
 	// 2. Set up mock actuator Unix domain socket if supported
 	listener, err := net.Listen("unix", socketPath)
 	if err == nil {
-		defer listener.Close()
+		defer func() { _ = listener.Close() }()
 		go func() {
 			mux := http.NewServeMux()
 			mux.HandleFunc("/execute", func(w http.ResponseWriter, r *http.Request) {
@@ -404,14 +404,15 @@ func TestSupervisor_TaskForwardingAndExecution(t *testing.T) {
 				var req actuator.SignedActionTask
 				_ = json.NewDecoder(r.Body).Decode(&req)
 				_ = json.NewEncoder(w).Encode(actuator.ExecutionResult{
-					TaskID:       req.TaskID,
-					Success:      true,
-					Output:       "restarted " + req.Target,
-					ExecutedAt:   time.Now().UTC(),
-					DurationMs:   35,
+					TaskID:     req.TaskID,
+					Success:    true,
+					Output:     "restarted " + req.Target,
+					ExecutedAt: time.Now().UTC(),
+					DurationMs: 35,
 				})
 			})
-			_ = http.Serve(listener, mux)
+			srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+			_ = srv.Serve(listener)
 		}()
 
 		// Allow server to accept

@@ -58,11 +58,10 @@ func main() {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	defer cancel()
 
 	if err := sup.Start(ctx); err != nil {
 		logger.Error("failed to start supervisor", slog.Any("error", err))
+		cancel()
 		os.Exit(1)
 	}
 
@@ -83,5 +82,6 @@ func main() {
 	}
 
 	sup.Stop()
+	cancel()
 	logger.Info("uptimefoundry-agent supervisor stopped cleanly")
 }

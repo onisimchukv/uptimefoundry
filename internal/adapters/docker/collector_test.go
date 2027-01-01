@@ -19,7 +19,7 @@ func TestDockerAdapter_SwarmDiscovery(t *testing.T) {
 
 		switch r.URL.Path {
 		case "/info":
-			w.Write([]byte(`{
+			_, _ = w.Write([]byte(`{
 				"ID": "host-docker-node-1",
 				"Name": "manager-01",
 				"ServerVersion": "24.0.7",
@@ -38,7 +38,7 @@ func TestDockerAdapter_SwarmDiscovery(t *testing.T) {
 			}`))
 
 		case "/nodes":
-			w.Write([]byte(`[
+			_, _ = w.Write([]byte(`[
 				{
 					"ID": "node-mgr-1",
 					"Spec": { "Role": "manager", "Availability": "active", "Labels": {"zone": "us-east-1a"} },
@@ -65,7 +65,7 @@ func TestDockerAdapter_SwarmDiscovery(t *testing.T) {
 			]`))
 
 		case "/services":
-			w.Write([]byte(`[
+			_, _ = w.Write([]byte(`[
 				{
 					"ID": "svc-payments-99",
 					"Spec": {
@@ -88,7 +88,7 @@ func TestDockerAdapter_SwarmDiscovery(t *testing.T) {
 			]`))
 
 		case "/tasks":
-			w.Write([]byte(`[
+			_, _ = w.Write([]byte(`[
 				{
 					"ID": "task-pay-slot1-uuid",
 					"ServiceID": "svc-payments-99",
@@ -114,7 +114,7 @@ func TestDockerAdapter_SwarmDiscovery(t *testing.T) {
 			]`))
 
 		case "/networks":
-			w.Write([]byte(`[
+			_, _ = w.Write([]byte(`[
 				{
 					"Id": "net-overlay-10",
 					"Name": "ingress_overlay",
@@ -136,7 +136,7 @@ func TestDockerAdapter_SwarmDiscovery(t *testing.T) {
 			]`))
 
 		case "/containers/json":
-			w.Write([]byte(`[
+			_, _ = w.Write([]byte(`[
 				{
 					"Id": "c-container-pay-01",
 					"Names": ["/payments-api.1.task-pay-slot1-uuid"],
@@ -162,7 +162,7 @@ func TestDockerAdapter_SwarmDiscovery(t *testing.T) {
 			]`))
 
 		case "/volumes":
-			w.Write([]byte(`{
+			_, _ = w.Write([]byte(`{
 				"Volumes": [
 					{
 						"Name": "vol-payments-data",
@@ -254,7 +254,7 @@ func TestDockerAdapter_StandaloneHostDiscovery(t *testing.T) {
 
 		switch r.URL.Path {
 		case "/info":
-			w.Write([]byte(`{
+			_, _ = w.Write([]byte(`{
 				"ID": "standalone-docker-host",
 				"Name": "docker-standalone",
 				"ServerVersion": "24.0.5",
@@ -265,12 +265,12 @@ func TestDockerAdapter_StandaloneHostDiscovery(t *testing.T) {
 			}`))
 
 		case "/networks":
-			w.Write([]byte(`[
+			_, _ = w.Write([]byte(`[
 				{ "Id": "bridge-net-id", "Name": "bridge", "Driver": "bridge", "Scope": "local" }
 			]`))
 
 		case "/containers/json":
-			w.Write([]byte(`[
+			_, _ = w.Write([]byte(`[
 				{
 					"Id": "standalone-redis-c1",
 					"Names": ["/my-redis"],
@@ -284,7 +284,7 @@ func TestDockerAdapter_StandaloneHostDiscovery(t *testing.T) {
 			]`))
 
 		case "/volumes":
-			w.Write([]byte(`{ "Volumes": [] }`))
+			_, _ = w.Write([]byte(`{ "Volumes": [] }`))
 
 		default:
 			http.NotFound(w, r)

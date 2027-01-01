@@ -19,15 +19,15 @@ var (
 
 // HTTPSummary represents redacted and route-templatized HTTP transaction metadata.
 type HTTPSummary struct {
-	Method         string `json:"method"`          // GET, POST, PUT, DELETE, etc.
-	RouteTemplate  string `json:"route_template"`  // e.g. /api/v1/users/:id/orders/:id
-	StatusCode     int    `json:"status_code"`     // e.g. 200, 404, 500
-	StatusClass    string `json:"status_class"`    // 2xx, 3xx, 4xx, 5xx
-	DurationMs     float64`json:"duration_ms"`
-	RequestBytes   uint64 `json:"request_bytes"`
-	ResponseBytes  uint64 `json:"response_bytes"`
-	Protocol       string `json:"protocol"`        // HTTP/1.1, HTTP/2
-	ContentTrust   string `json:"content_trust"`   // Always "untrusted"
+	Method        string  `json:"method"`         // GET, POST, PUT, DELETE, etc.
+	RouteTemplate string  `json:"route_template"` // e.g. /api/v1/users/:id/orders/:id
+	StatusCode    int     `json:"status_code"`    // e.g. 200, 404, 500
+	StatusClass   string  `json:"status_class"`   // 2xx, 3xx, 4xx, 5xx
+	DurationMs    float64 `json:"duration_ms"`
+	RequestBytes  uint64  `json:"request_bytes"`
+	ResponseBytes uint64  `json:"response_bytes"`
+	Protocol      string  `json:"protocol"`      // HTTP/1.1, HTTP/2
+	ContentTrust  string  `json:"content_trust"` // Always "untrusted"
 }
 
 // SanitizeHTTP extracts safe RED metric metadata from an HTTP request.
@@ -87,15 +87,14 @@ func TemplatizeRoute(path string) string {
 		}
 
 		// Check if segment is a dynamic identifier
-		if reIntID.MatchString(part) {
+		switch {
+		case reIntID.MatchString(part), reUUID.MatchString(part):
 			cleanParts = append(cleanParts, ":id")
-		} else if reUUID.MatchString(part) {
-			cleanParts = append(cleanParts, ":id")
-		} else if reHexHash.MatchString(part) {
+		case reHexHash.MatchString(part):
 			cleanParts = append(cleanParts, ":hash")
-		} else if len(part) > 32 {
+		case len(part) > 32:
 			cleanParts = append(cleanParts, ":id")
-		} else {
+		default:
 			cleanParts = append(cleanParts, part)
 		}
 	}

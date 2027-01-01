@@ -149,11 +149,11 @@ func (r *RelationshipRepository) GetNeighbors(ctx context.Context, agentID strin
 			return nil, err
 		}
 		neighbors[targetID] = &models.NeighborInfo{
-			AgentID:       targetID,
-			AgentType:     models.AgentType(agentType),
-			HealthStatus:  models.AgentStatus(healthStatus),
-			Relationship:  relType,
-			LastSeen:      lastSeen,
+			AgentID:      targetID,
+			AgentType:    models.AgentType(agentType),
+			HealthStatus: models.AgentStatus(healthStatus),
+			Relationship: relType,
+			LastSeen:     lastSeen,
 		}
 	}
 	return neighbors, nil
@@ -175,10 +175,10 @@ func (r *RelationshipRepository) GetDependencies(ctx context.Context, agentID st
 			return nil, err
 		}
 		dependencies[sourceID] = &models.DependencyInfo{
-			AgentID:       sourceID,
-			AgentType:     models.AgentType(agentType),
-			HealthStatus:  models.AgentStatus(healthStatus),
-			IsCritical:    relType == "DEPENDS_ON",
+			AgentID:         sourceID,
+			AgentType:       models.AgentType(agentType),
+			HealthStatus:    models.AgentStatus(healthStatus),
+			IsCritical:      relType == "DEPENDS_ON",
 			TransitiveDepth: 1,
 		}
 	}
@@ -255,8 +255,8 @@ func (r *RelationshipRepository) CalculateBlastRadius(ctx context.Context, agent
 			return nil, err
 		}
 		affectedAgents[sourceID] = &models.AffectedAgentInfo{
-			AgentID:   sourceID,
-			AgentType: models.AgentType(agentType),
+			AgentID:     sourceID,
+			AgentType:   models.AgentType(agentType),
 			ImpactLevel: "high",
 		}
 	}
@@ -285,11 +285,11 @@ func (r *RelationshipRepository) CalculateBlastRadius(ctx context.Context, agent
 	}
 
 	return &models.BlastRadiusResult{
-		AgentID:       agentID,
-		DirectImpact:  directImpact,
+		AgentID:          agentID,
+		DirectImpact:     directImpact,
 		TransitiveImpact: transitiveImpact,
-		TotalImpact:   directImpact + transitiveImpact,
-		AffectedAgents: affectedAgents,
+		TotalImpact:      directImpact + transitiveImpact,
+		AffectedAgents:   affectedAgents,
 	}, nil
 }
 
@@ -389,7 +389,6 @@ func (r *RelationshipRepository) ListRelationships(ctx context.Context, filters 
 	if filters.Type != "" {
 		query += fmt.Sprintf(" AND type = $%d", argIndex)
 		args = append(args, filters.Type)
-		argIndex++
 	}
 
 	query += " ORDER BY id LIMIT $1 OFFSET $2"

@@ -23,9 +23,14 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/onisimchukv/uptimefoundry/internal/agent/actuator"
 )
+
+// version is the actuator build version; release tooling may override it via
+// -ldflags -X "main.version=...".
+var version = "v0.2.0-dev"
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
@@ -43,12 +48,12 @@ func main() {
 		socketPath = filepath.Join(stateDir, "actuator.sock")
 	}
 
-	_ = os.MkdirAll(stateDir, 0700)
+	_ = os.MkdirAll(stateDir, 0700) //nolint:gosec // G703: state directory is operator-controlled via environment variable
 
 	logger.Info("uptimefoundry-agent-actuator starting",
 		slog.String("state_dir", stateDir),
 		slog.String("socket", socketPath),
-		slog.String("version", "1.3.0"),
+		slog.String("version", version),
 	)
 
 	// Set up Verifier (fail closed when no signing key is configured)
@@ -78,12 +83,26 @@ func main() {
 	}
 
 	dryRunDefault := os.Getenv("UPTIMEFOUNDRY_ACTUATOR_DRY_RUN") != "false"
+
+	// Set up Unix domain socket listener (no TCP — Section 3.4). Bound before
+	// the audit logger so the fatal-exit path below runs with no outstanding
+	// deferred cleanup (gocritic exitAfterDefer).
+	_ = os.Remove(socketPath)                       //nolint:gosec // G703: socket path is operator-controlled via environment variable
+	_ = os.MkdirAll(filepath.Dir(socketPath), 0750) //nolint:gosec // G703: socket path is operator-controlled via environment variable
+	listener, err := net.Listen("unix", socketPath)
+	if err != nil {
+		logger.Error("failed to bind Unix socket", slog.Any("error", err))
+		os.Exit(1)
+	}
+	defer func() { _ = listener.Close() }()
+	_ = os.Chmod(socketPath, 0600) //nolint:gosec // G703: socket path is operator-controlled via environment variable
+
 	auditLogPath := filepath.Join(stateDir, "audit.jsonl")
 	audit, err := actuator.NewFileAuditLogger(auditLogPath)
 	if err != nil {
 		logger.Warn("failed to initialize audit log", slog.Any("error", err))
 	} else {
-		defer audit.Close()
+		defer func() { _ = audit.Close() }()
 	}
 
 	executor := actuator.NewSystemExecutor()
@@ -98,24 +117,13 @@ func main() {
 		logger,
 	)
 
-	// Set up Unix domain socket listener (no TCP — Section 3.4)
-	_ = os.Remove(socketPath)
-	_ = os.MkdirAll(filepath.Dir(socketPath), 0755)
-	listener, err := net.Listen("unix", socketPath)
-	if err != nil {
-		logger.Error("failed to bind Unix socket", slog.Any("error", err))
-		os.Exit(1)
-	}
-	defer listener.Close()
-	_ = os.Chmod(socketPath, 0660)
-
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"status":  "ready",
-			"version": "1.3.0",
+			"version": version,
 		})
 	})
 
@@ -126,7 +134,7 @@ func main() {
 			"dry_run_default": dryRunDefault,
 			"socket":          socketPath,
 			"allowed_actions": allowedActions,
-			"version":         "1.3.0",
+			"version":         version,
 			"audit_log":       auditLogPath,
 		})
 	})
@@ -167,7 +175,7 @@ func main() {
 
 	mux.HandleFunc("/audit", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		records, err := os.ReadFile(auditLogPath)
+		records, err := os.ReadFile(auditLogPath) //nolint:gosec // G304: audit log path is operator-configured via environment variable
 		if err != nil {
 			_ = json.NewEncoder(w).Encode([]any{})
 			return
@@ -190,9 +198,8 @@ func main() {
 	// Graceful shutdown
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
-	defer cancel()
 
-	server := &http.Server{Handler: mux}
+	server := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
 			logger.Error("actuator server error", slog.Any("error", err))
@@ -204,6 +211,6 @@ func main() {
 	<-ctx.Done()
 	logger.Info("shutting down actuator")
 	_ = server.Shutdown(ctx)
-	_ = os.Remove(socketPath)
+	_ = os.Remove(socketPath) //nolint:gosec // G703: socket path is operator-controlled via environment variable
 	fmt.Println("uptimefoundry-agent-actuator stopped")
 }

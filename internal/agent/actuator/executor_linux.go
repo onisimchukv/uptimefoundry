@@ -20,7 +20,7 @@ func defaultCommandRunner(ctx context.Context, name string, args ...string) (str
 		defer cancel()
 	}
 
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // G204: executing operator-approved remediation commands is the actuator's purpose
 	out, err := cmd.CombinedOutput()
 	trimmed := strings.TrimSpace(string(out))
 	if err != nil {

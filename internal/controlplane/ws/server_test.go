@@ -48,7 +48,7 @@ func TestWebSocketSubscribeAndBroadcast(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial failed: %v", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	// Subscribe to incident updates
 	if err := conn.WriteJSON(map[string]any{"type": "subscribe", "event": "incident:update"}); err != nil {
@@ -101,7 +101,7 @@ func TestWebSocketPingPong(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial failed: %v", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	if err := conn.WriteJSON(map[string]any{"type": "ping"}); err != nil {
 		t.Fatalf("ping write failed: %v", err)
@@ -244,7 +244,7 @@ func TestWebSocketTicketAuthUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected upgrade with valid ticket to succeed, got: %v", err)
 	}
-	conn.Close()
+	_ = conn.Close()
 
 	// Reusing the same ticket must fail
 	if _, _, err := websocket.DefaultDialer.Dial(wsURL+"?ticket="+ticket, nil); err == nil {

@@ -52,14 +52,14 @@ func (c *Connection) close() {
 
 // Server handles WebSocket connections and real-time updates
 type Server struct {
-	config        Config
-	connections   map[string]*Connection
-	connectionsMu sync.RWMutex
-	topologySvc  *topology.TopologyService
-	agentRepo    *postgres.AgentRepository
-	relRepo      *postgres.RelationshipRepository
-	incidentRepo *postgres.IncidentRepo
-	logger       *slog.Logger
+	config         Config
+	connections    map[string]*Connection
+	connectionsMu  sync.RWMutex
+	topologySvc    *topology.TopologyService
+	agentRepo      *postgres.AgentRepository
+	relRepo        *postgres.RelationshipRepository
+	incidentRepo   *postgres.IncidentRepo
+	logger         *slog.Logger
 	upgrader       websocket.Upgrader
 	allowedOrigins map[string]bool
 	originsMu      sync.RWMutex
@@ -252,7 +252,7 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 		s.logger.Error("WebSocket upgrade failed", slog.Any("error", err))
 		return
 	}
-	defer wsConn.Close()
+	defer func() { _ = wsConn.Close() }()
 
 	connID := generateConnectionID()
 	now := time.Now()
@@ -561,8 +561,8 @@ func convertToTopologyResponse(topology *topology.TopologyResponse) (map[string]
 
 	// Build response
 	response := map[string]interface{}{
-		"nodes":    nodes,
-		"edges":    edges,
+		"nodes": nodes,
+		"edges": edges,
 		"metadata": map[string]interface{}{
 			"cluster_id":   topology.Metadata.ClusterID,
 			"last_updated": time.Now().UTC().Format(time.RFC3339),
@@ -571,11 +571,6 @@ func convertToTopologyResponse(topology *topology.TopologyResponse) (map[string]
 	}
 
 	return response, nil
-}
-
-func jsonEncode(v interface{}) string {
-	data, _ := json.Marshal(v)
-	return string(data)
 }
 
 // generateConnectionID generates a unique connection ID

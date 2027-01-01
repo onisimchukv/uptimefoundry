@@ -20,7 +20,7 @@ func probePlatform(r *Report) {
 			if b == 0 {
 				break
 			}
-			buf[i] = byte(b)
+			buf[i] = byte(b) //nolint:gosec // G115: kernel release strings are ASCII; NUL bytes terminate the copy
 		}
 		r.KernelVersion = string(buf[:])
 	}
@@ -104,7 +104,7 @@ func probePlatform(r *Report) {
 
 	// Distribution detection
 	if f, err := os.Open("/etc/os-release"); err == nil {
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		scanner := bufio.NewScanner(f)
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())

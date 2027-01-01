@@ -13,15 +13,15 @@ import (
 
 // TopologyService handles agent topology operations
 type TopologyService struct {
-	agentRepo     *postgres.AgentRepository
-	relRepo       *postgres.RelationshipRepository
+	agentRepo *postgres.AgentRepository
+	relRepo   *postgres.RelationshipRepository
 }
 
 // NewTopologyService creates a new topology service
 func NewTopologyService(agentRepo *postgres.AgentRepository, relRepo *postgres.RelationshipRepository) *TopologyService {
 	return &TopologyService{
-		agentRepo:  agentRepo,
-		relRepo:    relRepo,
+		agentRepo: agentRepo,
+		relRepo:   relRepo,
 	}
 }
 
@@ -97,18 +97,18 @@ func (s *TopologyService) GetRelationships(ctx context.Context, agentID string) 
 	if err != nil {
 		return nil, err
 	}
-	
+
 	// Get relationships where this agent is the target
 	targetReqs, err := s.relRepo.GetRelationshipsByAgent(ctx, agentID, false)
 	if err != nil {
 		return nil, err
 	}
-	
+
 	// Combine both
 	allReqs := make([]*models.AgentRelationship, 0, len(sourceReqs)+len(targetReqs))
 	allReqs = append(allReqs, sourceReqs...)
 	allReqs = append(allReqs, targetReqs...)
-	
+
 	return allReqs, nil
 }
 
@@ -183,19 +183,15 @@ func (s *TopologyService) GetTopology(ctx context.Context, clusterID string, for
 
 	// Build nodes and edges from agents and relationships
 	nodes := make([]*models.Agent, 0, len(agents))
-	for _, agent := range agents {
-		nodes = append(nodes, agent)
-	}
+	nodes = append(nodes, agents...)
 
 	edges := make([]*models.AgentRelationship, 0, len(relationships))
-	for _, rel := range relationships {
-		edges = append(edges, rel)
-	}
+	edges = append(edges, relationships...)
 
 	// Create response
 	response := &TopologyResponse{
-		Nodes:    nodes,
-		Edges:    edges,
+		Nodes: nodes,
+		Edges: edges,
 		Metadata: metadata{
 			ClusterID: clusterID,
 		},
@@ -213,7 +209,7 @@ type TopologyResponse struct {
 
 // metadata contains topology metadata
 type metadata struct {
-	ClusterID     string
-	LastUpdated   time.Time
-	Version       string
+	ClusterID   string
+	LastUpdated time.Time
+	Version     string
 }

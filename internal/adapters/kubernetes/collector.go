@@ -5,6 +5,7 @@ package kubernetes
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,11 +23,12 @@ import (
 
 // Config configures the Kubernetes discovery adapter.
 type Config struct {
-	BaseURL     string        `yaml:"base_url"`
-	Token       string        `yaml:"token"`
-	InCluster   bool          `yaml:"in_cluster"`
-	ClusterName string        `yaml:"cluster_name"`
-	Timeout     time.Duration `yaml:"timeout"`
+	BaseURL            string        `yaml:"base_url"`
+	Token              string        `yaml:"token"`
+	InCluster          bool          `yaml:"in_cluster"`
+	ClusterName        string        `yaml:"cluster_name"`
+	Timeout            time.Duration `yaml:"timeout"`
+	InsecureSkipVerify bool          `yaml:"insecure_skip_verify"`
 }
 
 // Adapter discovers Kubernetes cluster assets: Nodes, Namespaces, Deployments, Services, and Pods.
@@ -47,8 +49,18 @@ func New(cfg Config, logger *slog.Logger) *Adapter {
 		cfg.Timeout = 15 * time.Second
 	}
 
-	tr := &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // In-cluster CA or user-configured
+	tr := &http.Transport{}
+	switch {
+	case cfg.InsecureSkipVerify:
+		// Explicit operator opt-out for clusters with self-signed certificates.
+		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // G402: deliberate opt-out via insecure_skip_verify configuration
+	case cfg.InCluster:
+		// In-cluster: trust the service-account CA bundle when present.
+		if caPEM, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"); err == nil {
+			if pool := x509.NewCertPool(); pool.AppendCertsFromPEM(caPEM) {
+				tr.TLSClientConfig = &tls.Config{RootCAs: pool}
+			}
+		}
 	}
 	client := &http.Client{
 		Transport: tr,
@@ -80,10 +92,6 @@ func (a *Adapter) Name() string {
 }
 
 // Minimal Kubernetes API resource structures for JSON unmarshaling
-type k8sListMeta struct {
-	ResourceVersion string `json:"resourceVersion"`
-}
-
 type k8sObjectMeta struct {
 	Name              string            `json:"name"`
 	Namespace         string            `json:"namespace"`
@@ -95,7 +103,7 @@ type k8sObjectMeta struct {
 type k8sNode struct {
 	Metadata k8sObjectMeta `json:"metadata"`
 	Status   struct {
-		Phase string `json:"phase"`
+		Phase    string `json:"phase"`
 		NodeInfo struct {
 			OperatingSystem string `json:"operatingSystem"`
 			Architecture    string `json:"architecture"`
@@ -474,7 +482,7 @@ func (a *Adapter) get(ctx context.Context, path string, target any) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)

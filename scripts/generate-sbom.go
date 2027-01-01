@@ -94,7 +94,7 @@ func main() {
 		os.Exit(1)
 	}
 	for _, binPath := range binFiles {
-		if f, err := os.Open(binPath); err == nil {
+		if f, err := os.Open(binPath); err == nil { //nolint:gosec // G304: release binaries built by the operator in dist/
 			h := sha256.New()
 			if _, err := io.Copy(h, f); err != nil {
 				_ = f.Close()

@@ -18,17 +18,19 @@ import (
 	"time"
 
 	"github.com/onisimchukv/uptimefoundry/internal/adapters"
-	"github.com/onisimchukv/uptimefoundry/internal/agent/actuator"
+	dockeradapter "github.com/onisimchukv/uptimefoundry/internal/adapters/docker"
 	"github.com/onisimchukv/uptimefoundry/internal/adapters/host"
 	k8sadapter "github.com/onisimchukv/uptimefoundry/internal/adapters/kubernetes"
-	dockeradapter "github.com/onisimchukv/uptimefoundry/internal/adapters/docker"
+	"github.com/onisimchukv/uptimefoundry/internal/agent/actuator"
 	"github.com/onisimchukv/uptimefoundry/internal/agent/protocol"
 	"github.com/onisimchukv/uptimefoundry/internal/auth"
 	"github.com/onisimchukv/uptimefoundry/internal/config"
 	cpagent "github.com/onisimchukv/uptimefoundry/internal/controlplane/agent"
 	cphttp "github.com/onisimchukv/uptimefoundry/internal/controlplane/http"
+	"github.com/onisimchukv/uptimefoundry/internal/controlplane/ws"
 	"github.com/onisimchukv/uptimefoundry/internal/core/models"
 	"github.com/onisimchukv/uptimefoundry/internal/core/ports"
+	"github.com/onisimchukv/uptimefoundry/internal/core/topology"
 	"github.com/onisimchukv/uptimefoundry/internal/graph"
 	"github.com/onisimchukv/uptimefoundry/internal/graph/age"
 	"github.com/onisimchukv/uptimefoundry/internal/graph/fallback"
@@ -43,8 +45,6 @@ import (
 	"github.com/onisimchukv/uptimefoundry/internal/telemetry"
 	"github.com/onisimchukv/uptimefoundry/internal/telemetry/providers/loki"
 	"github.com/onisimchukv/uptimefoundry/internal/telemetry/providers/victoriametrics"
-	"github.com/onisimchukv/uptimefoundry/internal/core/topology"
-	"github.com/onisimchukv/uptimefoundry/internal/controlplane/ws"
 )
 
 var (
@@ -66,7 +66,7 @@ func convertToTopologyResponse(topology *topology.TopologyResponse) map[string]i
 	for _, agent := range topology.Nodes {
 		// Calculate uptime from StartedAt
 		uptimeSeconds := int64(time.Since(agent.StartedAt).Seconds())
-		
+
 		node := map[string]interface{}{
 			"id":       agent.AgentID,
 			"type":     agent.AgentType,
@@ -106,8 +106,8 @@ func convertToTopologyResponse(topology *topology.TopologyResponse) map[string]i
 
 	// Build response
 	response := map[string]interface{}{
-		"nodes":    nodes,
-		"edges":    edges,
+		"nodes": nodes,
+		"edges": edges,
 		"metadata": map[string]interface{}{
 			"cluster_id":   topology.Metadata.ClusterID,
 			"last_updated": topology.Metadata.LastUpdated,
@@ -141,7 +141,6 @@ func main() {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	defer cancel()
 
 	// Initialize Storage and Graph Engine
@@ -252,7 +251,7 @@ func main() {
 	agentCA, err := cpagent.LoadOrCreateCA(caCertPath, caKeyPath)
 	if err != nil {
 		logger.Error("failed to initialize agent ca", slog.Any("error", err))
-		os.Exit(1)
+		os.Exit(1) //nolint:gocritic // fatal startup failure; deferred cleanup is irrelevant when the process exits
 	}
 	if caCertPath == "" || caKeyPath == "" {
 		logger.Warn("using ephemeral agent CA keypair; set UPTIMEFOUNDRY_AGENT_CA_CERT_PATH and UPTIMEFOUNDRY_AGENT_CA_KEY_PATH for persistence")
@@ -383,7 +382,7 @@ func main() {
 		mcpAuthToken = cfg.Security.AuthToken
 	}
 	if mcpAuthToken == "" {
-		logger.Warn("MCP gateway HTTP transport is unconfigured and will reject all requests (fail closed); " +
+		logger.Warn("MCP gateway HTTP transport is unconfigured and will reject all requests (fail closed); "+
 			"set UPTIMEFOUNDRY_MCP_AUTH_TOKEN or security.auth_token to enable it. Stdio MCP (-mcp) is unaffected.",
 			slog.String("component", "mcp-gateway"),
 		)
@@ -650,7 +649,9 @@ func main() {
 		depthStr := r.URL.Query().Get("depth")
 		depth := 2 // default depth
 		if depthStr != "" {
-			fmt.Sscanf(depthStr, "%d", &depth)
+			if _, err := fmt.Sscanf(depthStr, "%d", &depth); err != nil {
+				depth = 2
+			}
 			if depth < 1 {
 				depth = 1
 			}
@@ -1456,7 +1457,7 @@ func main() {
 	// - /api/v1/agent/{enroll,message} use agent enrollment tokens / mTLS (not operator JWT)
 	// - /mcp/ enforces mcpServer's own auth middleware
 	// - All other routes enforce JWT + optional static token when userRepo or authToken is configured
-	logger.Warn("agent message channel (/api/v1/agent/message) is not protected by transport-level authentication; " +
+	logger.Warn("agent message channel (/api/v1/agent/message) is not protected by transport-level authentication; "+
 		"messages are only accepted from bootstrap-enrolled agent IDs. Terminate the control plane behind mTLS in production.",
 		slog.String("component", "agent-channel"),
 	)

@@ -17,14 +17,14 @@ type ProcessSelector struct {
 
 // LocalPolicy defines the non-negotiable security ceiling enforced on the host.
 type LocalPolicy struct {
-	Version int                    `yaml:"version" json:"version"`
-	Modules map[string]ModuleRule  `yaml:"modules" json:"modules"`
-	EBPF    EBPFRule               `yaml:"ebpf" json:"ebpf"`
-	DNS     DNSRule                `yaml:"dns" json:"dns"`
-	Tasks   TaskRule               `yaml:"tasks" json:"tasks"`
-	Egress  EgressRule             `yaml:"egress" json:"egress"`
-	Limits  ResourceLimits         `yaml:"limits" json:"limits"`
-	KillSwitch KillSwitchRule      `yaml:"kill_switch" json:"kill_switch"`
+	Version    int                   `yaml:"version" json:"version"`
+	Modules    map[string]ModuleRule `yaml:"modules" json:"modules"`
+	EBPF       EBPFRule              `yaml:"ebpf" json:"ebpf"`
+	DNS        DNSRule               `yaml:"dns" json:"dns"`
+	Tasks      TaskRule              `yaml:"tasks" json:"tasks"`
+	Egress     EgressRule            `yaml:"egress" json:"egress"`
+	Limits     ResourceLimits        `yaml:"limits" json:"limits"`
+	KillSwitch KillSwitchRule        `yaml:"kill_switch" json:"kill_switch"`
 }
 
 type ModuleRule struct {
@@ -72,24 +72,24 @@ type KillSwitchRule struct {
 
 // RemotePolicy contains the operational configuration pushed by the control plane.
 type RemotePolicy struct {
-	Version int                    `json:"version"`
-	Modules map[string]ModuleRule  `json:"modules"`
-	EBPF    EBPFRule               `json:"ebpf"`
-	DNS     DNSRule                `json:"dns"`
-	Tasks   TaskRule               `json:"tasks"`
-	Limits  ResourceLimits         `json:"limits"`
+	Version int                   `json:"version"`
+	Modules map[string]ModuleRule `json:"modules"`
+	EBPF    EBPFRule              `json:"ebpf"`
+	DNS     DNSRule               `json:"dns"`
+	Tasks   TaskRule              `json:"tasks"`
+	Limits  ResourceLimits        `json:"limits"`
 }
 
 // EffectivePolicy is the verified intersection of LocalPolicy and RemotePolicy.
 type EffectivePolicy struct {
-	Version         int                    `json:"version"`
-	Modules         map[string]ModuleRule  `json:"modules"`
-	EBPF            EBPFRule               `json:"ebpf"`
-	DNS             DNSRule                `json:"dns"`
-	Tasks           TaskRule               `json:"tasks"`
-	Egress          EgressRule             `json:"egress"`
-	Limits          ResourceLimits         `json:"limits"`
-	Conflicts       []string               `json:"conflicts"`
+	Version          int                   `json:"version"`
+	Modules          map[string]ModuleRule `json:"modules"`
+	EBPF             EBPFRule              `json:"ebpf"`
+	DNS              DNSRule               `json:"dns"`
+	Tasks            TaskRule              `json:"tasks"`
+	Egress           EgressRule            `json:"egress"`
+	Limits           ResourceLimits        `json:"limits"`
+	Conflicts        []string              `json:"conflicts"`
 	KillSwitchActive bool                  `json:"kill_switch_active"`
 }
 
@@ -136,7 +136,7 @@ func LoadLocalPolicy(path string) (*LocalPolicy, error) {
 		return policy, nil
 	}
 
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // G304: policy file path is operator-configured
 	if err != nil {
 		if os.IsNotExist(err) {
 			return policy, nil

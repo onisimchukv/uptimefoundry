@@ -215,11 +215,12 @@ func (w *WAL) Stats() (int64, int, map[string]uint64, int) {
 
 	fillRatio := float64(w.currentBytes) / float64(w.maxBytes)
 	shedLevel := 0
-	if fillRatio >= 1.0 {
+	switch {
+	case fillRatio >= 1.0:
 		shedLevel = 4
-	} else if fillRatio >= 0.90 {
+	case fillRatio >= 0.90:
 		shedLevel = 3
-	} else if fillRatio >= 0.70 {
+	case fillRatio >= 0.70:
 		shedLevel = 2
 	}
 
@@ -228,11 +229,11 @@ func (w *WAL) Stats() (int64, int, map[string]uint64, int) {
 
 // WriteSegment saves a batch of records to disk with CRC/SHA256 checksums.
 func WriteSegment(path string, records []*Record) error {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600) //nolint:gosec // G304: segment path lives in the operator-configured WAL directory
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	for _, rec := range records {
 		rec.Checksum = sha256.Sum256(rec.Data)
@@ -255,11 +256,11 @@ func WriteSegment(path string, records []*Record) error {
 
 // ReadSegment reads records from a disk segment, validating record checksums.
 func ReadSegment(path string) ([]*Record, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // G304: segment path lives in the operator-configured WAL directory
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	var records []*Record
 	lenBuf := make([]byte, 8)

@@ -20,29 +20,29 @@ import (
 
 // ReconnectionManager handles WebSocket reconnection with exponential backoff
 type ReconnectionManager struct {
-	maxRetries     int
-	initialDelay   time.Duration
-	maxDelay       time.Duration
-	jitterFactor   float64
-	conn           *websocket.Conn
-	retryCount     int
-	currentDelay   time.Duration
-	mu             sync.Mutex
-	logger         *slog.Logger
-	reconnectChan  chan struct{}
+	maxRetries    int
+	initialDelay  time.Duration
+	maxDelay      time.Duration
+	jitterFactor  float64
+	conn          *websocket.Conn
+	retryCount    int
+	currentDelay  time.Duration
+	mu            sync.Mutex
+	logger        *slog.Logger
+	reconnectChan chan struct{}
 }
 
 // NewReconnectionManager creates a new reconnection manager
 func NewReconnectionManager(logger *slog.Logger) *ReconnectionManager {
 	return &ReconnectionManager{
-		maxRetries:     10,
-		initialDelay:   1 * time.Second,
-		maxDelay:       60 * time.Second,
-		jitterFactor:   0.1,
-		retryCount:     0,
-		currentDelay:   0,
-		logger:         logger,
-		reconnectChan:  make(chan struct{}, 1),
+		maxRetries:    10,
+		initialDelay:  1 * time.Second,
+		maxDelay:      60 * time.Second,
+		jitterFactor:  0.1,
+		retryCount:    0,
+		currentDelay:  0,
+		logger:        logger,
+		reconnectChan: make(chan struct{}, 1),
 	}
 }
 
@@ -97,7 +97,7 @@ func (rm *ReconnectionManager) Reconnect(url string) bool {
 func (rm *ReconnectionManager) calculateBackoff() time.Duration {
 	exp := float64(rm.initialDelay) * math.Pow(2, float64(rm.retryCount-1))
 	capped := math.Min(exp, float64(rm.maxDelay))
-	jitter := capped * rm.jitterFactor * rand.Float64()
+	jitter := capped * rm.jitterFactor * rand.Float64() //nolint:gosec // G404: reconnect jitter does not require cryptographic randomness
 	return time.Duration(capped - jitter)
 }
 
@@ -316,11 +316,11 @@ func removeMessage(slice []Message, msg Message) []Message {
 
 // ConnectionHealthMonitor monitors WebSocket connection health
 type ConnectionHealthMonitor struct {
-	connections  map[string]*Connection
-	healthChan   chan ConnectionHealth
-	mu           sync.RWMutex
-	threshold    time.Duration
-	logger       *slog.Logger
+	connections map[string]*Connection
+	healthChan  chan ConnectionHealth
+	mu          sync.RWMutex
+	threshold   time.Duration
+	logger      *slog.Logger
 }
 
 // ConnectionHealth represents the health status of a connection
@@ -336,10 +336,10 @@ type ConnectionHealth struct {
 type ConnectionHealthStatus string
 
 const (
-	HealthHealthy    ConnectionHealthStatus = "healthy"
-	HealthWarning    ConnectionHealthStatus = "warning"
-	HealthUnhealthy  ConnectionHealthStatus = "unhealthy"
-	HealthUnknown    ConnectionHealthStatus = "unknown"
+	HealthHealthy   ConnectionHealthStatus = "healthy"
+	HealthWarning   ConnectionHealthStatus = "warning"
+	HealthUnhealthy ConnectionHealthStatus = "unhealthy"
+	HealthUnknown   ConnectionHealthStatus = "unknown"
 )
 
 // NewConnectionHealthMonitor creates a new health monitor
@@ -399,13 +399,14 @@ func (cm *ConnectionHealthMonitor) evaluateHealth(conn *Connection) ConnectionHe
 	var health ConnectionHealthStatus
 	var reason string
 
-	if idleTime > cm.threshold*3 {
+	switch {
+	case idleTime > cm.threshold*3:
 		health = HealthUnhealthy
 		reason = "connection idle for too long"
-	} else if idleTime > cm.threshold {
+	case idleTime > cm.threshold:
 		health = HealthWarning
 		reason = "connection idle"
-	} else {
+	default:
 		health = HealthHealthy
 		reason = "active"
 	}

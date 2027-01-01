@@ -34,13 +34,3 @@ func generateRandomString(length int) (string, error) {
 	}
 	return hex.EncodeToString(bytes), nil
 }
-
-// generateUserID generates a unique user ID.
-func generateUserID() (string, error) {
-	return generateRandomString(24)
-}
-
-// generateToken generates a secure token.
-func generateToken() (string, error) {
-	return generateRandomString(64)
-}

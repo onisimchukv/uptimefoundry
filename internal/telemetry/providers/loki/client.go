@@ -87,7 +87,7 @@ func (c *Client) QueryLogs(ctx context.Context, query telemetry.LogQuery) (*tele
 	if err != nil {
 		return nil, fmt.Errorf("execute loki query against %s: %w", c.endpoint, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("loki returned status %d", resp.StatusCode)
@@ -132,7 +132,7 @@ func (c *Client) HealthCheck(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("loki health check connectivity failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("loki ready endpoint returned status %d", resp.StatusCode)

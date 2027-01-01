@@ -20,9 +20,9 @@ import (
 
 // LLMResponseSchema defines the expected structured output from the AI model.
 type LLMResponseSchema struct {
-	Summary                string               `json:"summary"`
-	Confidence             float64              `json:"confidence"`
-	Hypotheses             []models.Hypothesis  `json:"hypotheses"`
+	Summary                string              `json:"summary"`
+	Confidence             float64             `json:"confidence"`
+	Hypotheses             []models.Hypothesis `json:"hypotheses"`
 	RecommendedRemediation *struct {
 		Title      string         `json:"title"`
 		ActionType string         `json:"action_type"`
@@ -32,13 +32,13 @@ type LLMResponseSchema struct {
 
 // Investigator coordinates evidence correlation, LLM reasoning, citation verification, and persistence.
 type Investigator struct {
-	cfg             config.AIConfig
-	correlator      *correlator.Correlator
+	cfg               config.AIConfig
+	correlator        *correlator.Correlator
 	investigationRepo ports.InvestigationRepository
-	remediationRepo ports.RemediationRepository
-	incidentRepo    ports.IncidentRepository
-	httpClient      *http.Client
-	logger          *slog.Logger
+	remediationRepo   ports.RemediationRepository
+	incidentRepo      ports.IncidentRepository
+	httpClient        *http.Client
+	logger            *slog.Logger
 }
 
 // NewInvestigator creates a new AI investigation engine instance.
@@ -205,7 +205,7 @@ CRITICAL RULES:
 	if err != nil {
 		return LLMResponseSchema{}, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return LLMResponseSchema{}, fmt.Errorf("llm returned HTTP status %d", resp.StatusCode)
@@ -230,14 +230,14 @@ CRITICAL RULES:
 
 func (inv *Investigator) buildPromptContent(inc *models.Incident, bundle *correlator.EvidenceBundle) string {
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("Incident ID: %s\nTitle: %s\nSeverity: %s\nDetected At: %s\nDescription: %s\n\n",
-		inc.ID, inc.Title, inc.Severity, inc.DetectedAt.Format(time.RFC3339), inc.Description))
+	fmt.Fprintf(&sb, "Incident ID: %s\nTitle: %s\nSeverity: %s\nDetected At: %s\nDescription: %s\n\n",
+		inc.ID, inc.Title, inc.Severity, inc.DetectedAt.Format(time.RFC3339), inc.Description)
 
 	sb.WriteString("=== DETERMINISTIC EVIDENCE RECORDS ===\n")
 	for _, ev := range bundle.Evidence {
-		sb.WriteString(fmt.Sprintf("- [%s] (%s): %s\n", ev.ID, ev.EvidenceType, ev.Summary))
+		fmt.Fprintf(&sb, "- [%s] (%s): %s\n", ev.ID, ev.EvidenceType, ev.Summary)
 		if ev.RawPayloadSnippet != "" {
-			sb.WriteString(fmt.Sprintf("  Snippet: %s\n", strings.TrimSpace(ev.RawPayloadSnippet)))
+			fmt.Fprintf(&sb, "  Snippet: %s\n", strings.TrimSpace(ev.RawPayloadSnippet))
 		}
 	}
 

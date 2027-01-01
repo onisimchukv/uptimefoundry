@@ -12,15 +12,16 @@ import (
 func enrichHostAttributes(attrs map[string]any) {
 	// Parse /etc/os-release
 	if f, err := os.Open("/etc/os-release"); err == nil {
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		scanner := bufio.NewScanner(f)
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
-			if strings.HasPrefix(line, "PRETTY_NAME=") {
+			switch {
+			case strings.HasPrefix(line, "PRETTY_NAME="):
 				attrs["os_pretty_name"] = strings.Trim(strings.TrimPrefix(line, "PRETTY_NAME="), "\"")
-			} else if strings.HasPrefix(line, "ID=") {
+			case strings.HasPrefix(line, "ID="):
 				attrs["os_distro"] = strings.Trim(strings.TrimPrefix(line, "ID="), "\"")
-			} else if strings.HasPrefix(line, "VERSION_ID=") {
+			case strings.HasPrefix(line, "VERSION_ID="):
 				attrs["os_version"] = strings.Trim(strings.TrimPrefix(line, "VERSION_ID="), "\"")
 			}
 		}
@@ -28,7 +29,7 @@ func enrichHostAttributes(attrs map[string]any) {
 
 	// Parse /proc/meminfo
 	if f, err := os.Open("/proc/meminfo"); err == nil {
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		scanner := bufio.NewScanner(f)
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
@@ -42,7 +43,7 @@ func enrichHostAttributes(attrs map[string]any) {
 
 	// Parse /proc/cpuinfo for CPU model
 	if f, err := os.Open("/proc/cpuinfo"); err == nil {
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		scanner := bufio.NewScanner(f)
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
