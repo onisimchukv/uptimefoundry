@@ -1,11 +1,23 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # UptimeFoundry
 
-**Self-hosted AIOps Platform for Infrastructure Operations**
+**Sovereign, Self-Hosted AIOps Platform with Privacy Focus**
 
-UptimeFoundry is an **Artificial Intelligence for IT Operations (AIOps)** platform that discovers infrastructure, builds dynamic topology graphs, collects and correlates operational evidence, investigates incidents with AI assistance, and recommends intelligent remediation actions.
+UptimeFoundry is a **sovereign, self-hosted Artificial Intelligence for IT Operations (AIOps)** platform: it discovers infrastructure, builds dynamic topology graphs, collects and correlates operational evidence, investigates incidents with AI assistance, and recommends intelligent remediation actions — entirely on infrastructure you control.
 
-Unlike traditional monitoring tools that simply alert on thresholds, UptimeFoundry uses AI to understand infrastructure context, correlate events across systems, and provide actionable insights backed by evidence.
+Unlike traditional monitoring tools that simply alert on thresholds — or SaaS platforms that ship your operational data to third parties — UptimeFoundry uses AI to understand infrastructure context, correlate events across systems, and provide actionable insights backed by evidence, while keeping all of it inside your own boundary. AI investigations can run against a **local LLM endpoint** (Ollama, vLLM, or any OpenAI-compatible server), so no prompt, metric, or log ever needs to leave your network.
+
+## Sovereignty & Privacy
+
+UptimeFoundry is built on the principle that operational intelligence should remain under your control:
+
+- **Self-hosted by design:** control plane, agents, database, and telemetry stack all run inside your infrastructure. No telemetry, phoning-home, or vendor cloud dependencies.
+- **Privacy-first AI:** investigations work with a fully deterministic fallback when no AI is configured; when AI is enabled you point it at a local inference endpoint — inference is an option, never a requirement.
+- **Data minimization at the edge:** a redaction engine (regex + NLP-based PII/secret scrubbing) strips sensitive content from agent outputs before they are stored or surfaced.
+- **Fail-closed security:** agent channels reject unenrolled agents, the MCP gateway refuses to serve unauthenticated, login is rate-limited, and TLS verification is on by default (including for Kubernetes discovery).
+- **Auditable by construction:** every discovery, investigation, and remediation action is logged and attributable, and remediation requires explicit authorization.
+
+"Self-hosted" describes where the software runs; **sovereign** describes the guarantee: your infrastructure data, your AI workflows, your remediation decisions — end to end, without depending on any external provider.
 
 ## What Makes UptimeFoundry an AIOps Platform
 
@@ -300,11 +312,17 @@ curl -X POST http://127.0.0.1:8080/api/v1/telemetry/metrics/query \
 UptimeFoundry follows security-first principles:
 
 - **Self-hosted:** No data leaves your infrastructure
+- **Sovereign AI:** investigations fall back to deterministic analysis when AI is disabled, and enabled AI points at your own local inference endpoint
 - **JWT authentication:** Token-based API access
 - **RBAC:** Role-based access control
+- **Rate limiting:** per-IP token bucket on the login endpoint (HTTP 429 with `Retry-After`)
+- **Fail-closed defaults:** unenrolled agents are rejected; the MCP gateway returns 503 when no auth token is configured
+- **TLS verified by default:** Kubernetes discovery verifies TLS (in-cluster mode trusts the service-account CA bundle); opt out only explicitly via `adapters.kubernetes.insecure_skip_verify`
+- **Tightened local sockets:** agent IPC and actuator Unix sockets are `0600`, CA certificate files are written `0600`
 - **Read-only by default:** Discovery doesn't modify infrastructure
 - **Explicit authorization:** Remediation requires approval
 - **Audit logging:** All actions are logged and auditable
+- **Redaction:** PII/secret scrubbing on agent outputs before storage
 
 See [SECURITY.md](SECURITY.md) for vulnerability reporting.
 

@@ -35,6 +35,10 @@ discovery:
     kubernetes:
       enabled: true
       in_cluster: false
+      # TLS verification is on by default. In-cluster mode trusts the
+      # service-account CA bundle automatically. Enable only for clusters
+      # with self-signed certificates you have vetted out-of-band:
+      # insecure_skip_verify: true
     docker_swarm:
       enabled: false
 
